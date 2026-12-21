@@ -100,21 +100,21 @@ legendas em PT-BR vêm marcadas ao criar cada projeto.
 
 ### Comandos e pedido inicial
 
-A barra de comandos e o pedido inicial funcionam **sem IA e sem internet**: o
-próprio servidor entende os pedidos em português, inclusive reclamações ("tá
-escuro"), estilos ("estilo trailer") e erros de digitação. Não há nada para
-configurar.
+A barra de comandos e o pedido inicial funcionam sem configurar nada: o próprio
+servidor entende os pedidos em português.
 
-**Extra opcional (desligado por padrão):** mandar ao Claude o que o editor não
-entender. Para ligar, construa a imagem com o pacote e defina a chave:
+**Claude (pedidos livres):** a imagem já vem pronta. Conecte pelo editor, no
+botão **Conectar o Claude**, colando uma chave de API, ou defina a chave no
+`.env` e suba de novo com `docker compose up -d`:
 
 ```bash
 # .env
-THAUSEM_AI=on
 ANTHROPIC_API_KEY=sk-ant-...
-# construir com o pacote do Claude
-docker compose build --build-arg WITH_AI=1 && docker compose up -d
 ```
+
+Todos que entram no editor usam a mesma conta, e o uso é cobrado nela. Uma chave
+colada pela tela fica em `claude.json`, no volume de dados, com acesso só para o
+usuário do servidor (e entra no backup). `THAUSEM_AI=off` desliga o Claude.
 
 Só o texto do comando e um resumo do projeto vão para a Anthropic, nunca o
 vídeo.

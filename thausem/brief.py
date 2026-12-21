@@ -203,7 +203,7 @@ def parse_brief(text: str, mode: str = "free", options: dict | None = None) -> d
     base = dict(options or {})
     mode = mode if mode in PROFILES else "free"
     res: dict = {"text": text, "options": {}, "prefs": {}, "ops": [], "understood": [], "notes": [],
-                 "unknown": [], "suggestions": [], "fixes": []}
+                 "unknown": [], "suggestions": [], "fixes": [], "vague": [], "hints": []}
     if not text:
         return res
     # "só para TikTok e Reels": a lista de plataformas fica numa parte só
@@ -342,6 +342,7 @@ def parse_brief(text: str, mode: str = "free", options: dict | None = None) -> d
         res["notes"].append("A exportação começa sozinha quando a pré-edição terminar.")
     res["ops"] = [op for op, _src in after]
     res["unknown"] = parsed.unknown
+    res["vague"] = [v.replace(" + ", " e ") for v in parsed.vague]
     res["fixes"] = [list(f) for f in parsed.fixes]
     if parsed.unknown:
         res["suggestions"] = CP.suggest(" ".join(parsed.unknown))

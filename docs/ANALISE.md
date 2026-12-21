@@ -176,13 +176,17 @@ de mais.
 A pré-edição entrega um corte pronto, mas o que diferencia um vídeo bom de um
 excelente é o acabamento à mão. As ferramentas escolhidas são as que os
 editores de frag movie, montagem de LoL e cortes verticais usam o tempo todo,
-sem chegar em recursos de cinema (máscaras, keyframes livres, rastreamento):
+sem chegar em recursos de cinema (keyframes livres, rastreamento):
 
 | Ferramenta | Por que importa para o algoritmo | Como funciona |
 |---|---|---|
 | **Congelar quadro** (+ zoom lento) | Segura o olho no momento do ACE/pentakill e dá o "respiro" antes do próximo lance: menos gente sai nos primeiros segundos. | Até 10 s, o som do jogo pausa e a música segue. Não muda o resto da timeline. |
 | **Zoom com ponto de foco** | No celular o HUD fica pequeno: aproximar a mira, o kill feed ou a luta deixa o lance legível no vertical. | Clique na prévia onde o zoom deve aproximar; vale também para o zoom de impacto automático. |
-| **Transições** | O padrão dos gêneros é corte seco no ritmo; flash branco marca o drop, escurecer separa partes e dissolver serve em resumos. Usadas com moderação para não cansar. | Nenhuma muda a duração do vídeo. Escurecer cobre a metade de cada lado do corte; flash começa branco; dissolver mistura a continuação do clipe anterior, imagem e som. O gancho de abertura já vem com flash. |
+| **Emendas e transições** | Num vídeo longo, corte seco de imagem e som a cada lance cansa e denuncia a montagem; som contínuo e uma passagem curta fazem os lances parecerem um vídeo só. | Estilo para o vídeo todo (suave, dinâmico, cinema, seco) e 18 transições para uma emenda só. O som se mistura em todo corte. Nenhuma muda a duração: a continuação do clipe anterior é misturada no começo do próximo. |
+| **Replay e impacto** | Mostrar de novo o melhor lance em câmera lenta é o padrão das transmissões e segura quem ia sair. | Repete o lance a 0,5× com chicote na entrada e na saída; o impacto é um zoom rápido no momento marcado. |
+| **Mídia própria e narração** | Intro curta, meme e voz por cima dão identidade ao canal. | Vídeos entram na sequência, imagens ficam por cima, sons e narração seguem o clipe em que estão. |
+| **Esconder área** | Nick, chat e notificação podem expor dados ou render denúncia. | Desfoque, pixelado ou tarja, no vídeo todo ou num trecho, no principal e nos verticais. |
+| **Cor e som por clipe** | Um lance escuro ou alto demais no meio destoa do resto. | Brilho, contraste, saturação, volume e entrada gradual só daquele clipe. |
 | **Volume por clipe** | Tira o grito fora de hora, o alt-tab ou o lobby, sem mexer no resto da mixagem. | 0–200% ou mudo, com rampa de 12 ms para não estalar. |
 | **Textos livres** | O texto nos primeiros 3 s diz por que assistir (retenção) e a chamada no fim pede o seguir/inscrever (engajamento). | Modelos prontos, 3 estilos, 4 entradas, posição e tamanho por arrasto, sempre dentro da área segura nos verticais. Cada corte tem os próprios textos. |
 | **Efeitos sonoros à mão** | Whoosh na transição e impacto no abate dão a sensação de "edição profissional" que o público desses jogos espera. | O som é encaixado para o ponto de impacto cair no tempo marcado (o whoosh começa 0,4 s antes). |
@@ -225,9 +229,12 @@ edição que os botões fariam, com Ctrl+Z desfazendo o comando inteiro.
   (distância de edição 1 ou 2, só contra as palavras que o editor conhece, e
   nunca numa palavra que as regras já entendem). O editor mostra como
   entendeu.
-- **Sem IA:** tudo isso roda no próprio servidor. O que não for entendido
-  volta com sugestões de frases parecidas para clicar. O Claude ficou como
-  extra opcional e desligado por padrão (`THAUSEM_AI=on`).
+- **Claude para pedidos livres:** as regras cobrem o dia a dia, mas não "faz
+  parecer um documentário do meu comeback". Com uma conta conectada, o que as
+  regras não entendem por inteiro vai para o Claude, que devolve as mesmas
+  operações dos botões, com os mesmos limites. O que elas entendem continua
+  rodando na hora, sem custo. Sem conexão ou com erro, vale o entendedor local,
+  e o que ficou de fora volta com sugestões para clicar.
 - **O editor confere tudo:** cada operação tem limites (velocidade 0,1–8×,
   zoom 1–3×, cor dentro da faixa), e o que não dá para fazer volta como aviso
   em português, sem mudar nada.
@@ -363,8 +370,11 @@ fica salvo no projeto para refazer a pré-edição depois.
   - **comandos sem IA:** mais de cem frases (todas as do README, reclamações,
     estilos, ritmo e erros de digitação) viram as operações certas; cada
     operação muda o projeto como esperado; tirar as partes paradas mantém o
-    abate com respiro e leva os textos junto; o extra do Claude é testado com
-    um cliente simulado, sem rede;
+    abate com respiro e leva os textos junto; o Claude é testado com um cliente
+    simulado, sem rede;
+  - **emendas:** cada estilo só mexe em cortes de verdade; um corte novo segue o
+    estilo e um corte seco escolhido à mão fica; o som não tem buraco nem
+    estalo no corte; todas as transições exportam com a duração exata;
   - **pedido inicial:** pedidos de LoL, CS2 e Livre viram as opções certas;
     "só os 3K" deixa só o 3K do vídeo de teste no corte; um envio com pedido
     sai sem cortes verticais quando pedido, com os comandos aplicados, e
@@ -385,8 +395,16 @@ fica salvo no projeto para refazer a pré-edição depois.
   com ↑, e uma legenda corrigida à mão marcada como editada. No pedido
   inicial: a lista do que foi entendido, os campos do formulário mudando
   junto (e voltando quando a parte do texto é apagada), o resultado mostrado
-  ao abrir o editor, a caixa "Seu pedido" refazendo a pré-edição, e as
-  sugestões clicáveis quando um comando não é entendido.
+  ao abrir o editor, o pedido refazendo a pré-edição, e as sugestões clicáveis
+  quando um comando não é entendido.
+- **Prévia contra o vídeo final:** cada uma das 18 transições foi comparada com
+  o render no mesmo instante. Direção, forma e cor batem.
+- **Tela nova:** as abas, a seleção, o corte, as mídias, a narração (microfone
+  simulado) e as versões foram usadas em 1440, 1200, 1024 e 390 px de largura,
+  sem erros nem rolagem lateral.
+- **Claude:** conexão, chave recusada, pedido livre aplicado, frase simples
+  resolvida no editor e volta ao entendedor local num erro, contra um servidor
+  que imita a API.
 - **Imagem Docker:** fluxo completo dentro do container e atrás do Caddy com
   HTTPS:
   - análise de um vídeo de 90 s (640×360) em ~9 s;
@@ -404,10 +422,8 @@ fica salvo no projeto para refazer a pré-edição depois.
   a edição usa só áudio e movimento, e o editor avisa.
 - **Rounds e lutas por estimativa.** São inferidos pelo tempo entre abates e
   pelo tempo parado, sem ler o placar. Um round muito longo pode ser dividido.
-- **Prévia das transições e efeitos.** Na prévia, o dissolver usa o último
-  quadro do clipe anterior (no arquivo final ele usa a continuação em
-  movimento). Os efeitos sonoros colocados à mão tocam na prévia; os
-  automáticos só no arquivo exportado.
+- **Prévia dos efeitos sonoros.** Os colocados à mão tocam na prévia; os
+  automáticos, só no arquivo exportado.
 - **Prévia de cor aproximada.** A prévia no navegador é aproximada, e a LUT não
   aparece na prévia ao vivo. Use **E** (quadro exato) para ver o resultado
   final. O Safari não aplica filtros no canvas, então lá a prévia sai sem cor.
@@ -424,8 +440,10 @@ fica salvo no projeto para refazer a pré-edição depois.
 - **Pedido inicial.** Barão, dragão, torres, clutch, headshot e bomba não são
   detectados: o pedido avisa e o momento precisa ser marcado com **M**.
   "Teamfight" é lido como lance com 2 ou mais abates no kill feed.
-- **Extra do Claude.** Desligado por padrão e não testado contra a API de
-  verdade (sem credencial neste ambiente), só com um cliente simulado.
+- **Claude.** Não testado contra a API de verdade (sem credencial neste
+  ambiente), só contra um servidor que a imita.
+- **Fora do editor.** Vídeo por cima de vídeo (só imagens), tocar de trás para
+  frente e keyframes livres.
 
 ---
 

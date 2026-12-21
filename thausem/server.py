@@ -91,6 +91,8 @@ async def auth_middleware(request: Request, call_next):
     response = await call_next(request)
     if path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
+    elif path.startswith("/static/"):          # depois de atualizar o editor, a tela nova aparece sem limpar o cache
+        response.headers["Cache-Control"] = "no-cache"
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "same-origin")
     return response
@@ -388,7 +390,7 @@ def _analyze(pid: str) -> None:
                 brief_jobs[:] = _apply_brief_ops(pid, q, b, a)
             except Exception:  # noqa: BLE001 - o pedido nunca impede o projeto de abrir
                 log_exc(f"pedido inicial do projeto {pid}")
-            if not (b and b["unknown"] and ai.available()):
+            if not (b and (b["unknown"] or b["vague"]) and ai.available()):
                 q.update(status="ready", message="Pré-edição pronta", error=None)
         q = mutate(pid, fin)
         if q.get("status") != "ready":
@@ -464,9 +466,10 @@ def api_profiles() -> dict:
             "transitions": [{"id": k, "label": t.label, "group": t.group, "dur": t.dur, "hint": t.hint}
                             for k, t in transitions.TRANSITIONS.items()],
             "transition_groups": transitions.GROUPS,
-            "join_styles": [{"id": k, "label": j.label, "hint": j.hint, "audio": j.audio}
-                            for k, j in transitions.JOIN_STYLES.items()],
-            "join_default": transitions.JOIN_DEFAULT}
+            "join_styles": [{"id": k, "label": j.label, "hint": j.hint, "audio": j.audio, "inside": j.inside,
+                             "near": j.near, "far": j.far} for k, j in transitions.JOIN_STYLES.items()],
+            "join_default": transitions.JOIN_DEFAULT, "join_far_gap": transitions.FAR_GAP,
+            "hide_areas": {k: {"label": label, "boxes": boxes} for k, (label, boxes) in commands.HIDE_AREAS.items()}}
 
 
 # ---------------------------------------------------------------------------
@@ -546,15 +549,17 @@ def _apply_brief_ops(pid: str, q: dict, b: dict | None, a: Any) -> list[dict]:
 
 def _brief_with_claude(pid: str, b: dict | None) -> None:
     """As partes do pedido inicial que o entendedor local não entendeu vão para o Claude, se ele estiver conectado."""
-    if not b or not b["unknown"] or ai.mode() == "local" or not ai.available():
+    if not b or not (b["unknown"] or b["vague"]) or ai.mode() == "local" or not ai.available():
         return
     p = load(pid)
     ctx = commands.Ctx(target="main", analysis=lambda: load_analysis(pid))
     try:
         reply, ops, _sug = ai.interpret(
-            b["text"], p, ctx, {"understood": b["understood"], "not_understood": b["unknown"]},
+            b["text"], p, ctx, {"understood": b["understood"], "not_understood": b["unknown"],
+                               "partly_understood": b["vague"]},
             note="Este é o pedido inicial. A pré-edição já foi feita e o que está em local_parser.understood já foi "
-                 "aplicado. Devolva operações só para a parte não entendida.")
+                 "aplicado. Devolva operações só para o que falta: a parte não entendida e o que faltou da entendida "
+                 "em parte.")
     except ai.AIUnavailable:
         return
 
@@ -1087,12 +1092,17 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
     ai_suggestions: list[str] = []
     if ai.wants(parsed, body.get("ai")):
         try:
-            reply, ops, ai_suggestions = ai.interpret(text, p, ctx, {"understood": parsed.ops, "not_understood": parsed.unknown})
+            reply, ops, ai_suggestions = ai.interpret(
+                text, p, ctx, {"understood": parsed.ops, "not_understood": parsed.unknown, "partly_understood": parsed.vague})
             engine = "claude"
         except ai.AIUnavailable as exc:
             note = f"O Claude não respondeu ({exc}); usei o entendedor local."
     if parsed.fixes and engine == "local":
-        note = "Entendi " + _join_pt([f"“{a}” como “{b}”" for a, b in parsed.fixes[:4]]) + "."
+        note = f"{note} Entendi {_join_pt([f'“{a}” como “{b}”' for a, b in parsed.fixes[:4]])}.".strip()
+    if engine == "local" and parsed.ops and parsed.nuance:
+        note = f"{note} Não segui a condição “{parsed.nuance[0]}”: confira o resultado.".strip()
+    elif engine == "local" and parsed.ops and len(parsed.loose) >= 2:
+        note = f"{note} Segui só o que reconheci; ficou de fora: {_join_pt([f'“{w}”' for w in parsed.loose[:4]])}.".strip()
     state: dict = {}
 
     def fn(q: dict) -> None:

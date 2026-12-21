@@ -1744,7 +1744,9 @@ def render_still(project: dict, target: str, t_out: float, source_path: str | Pa
                           "setpts=PTS-STARTPTS"], "still")
     alpha, color = dip_at(clip, u, c1 - c0)
     if alpha > 0.004:
-        v = g.one(v, f"drawbox=x=0:y=0:w=iw:h=ih:color={color}@{alpha:.3f}:t=fill", "still")
+        # Mesma conta do filtro fade do vídeo final (o drawbox com transparência apaga a cor em 4:2:0).
+        k, y0 = 1 - alpha, 235 if color == "white" else 16
+        v = g.one(v, [f"lutyuv=y='{y0}+(val-{y0})*{k:.4f}':u='128+(val-128)*{k:.4f}':v='128+(val-128)*{k:.4f}'"], "still")
     for o in job.overlays:
         if not o["start"] <= t_out < o["end"]:
             continue

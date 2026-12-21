@@ -13,8 +13,8 @@ Modos (guardados no editor):
 Sem credencial, sem internet ou se o Claude não responder, vale o entendedor
 local (command_parser.py): os comandos nunca param de funcionar.
 
-Credenciais, em ordem: a chave salva pela tela do editor, `ant auth login`
-(perfil do CLI da Anthropic), ANTHROPIC_API_KEY ou ANTHROPIC_AUTH_TOKEN.
+Credenciais, em ordem: a chave salva pela tela do editor, ANTHROPIC_API_KEY ou
+ANTHROPIC_AUTH_TOKEN, e o perfil do `ant auth login` (CLI da Anthropic).
 THAUSEM_AI=off desliga de vez.
 """
 
@@ -226,8 +226,9 @@ def wants(parsed, use: str | None = None) -> bool:
         return False
     if m == "always":
         return True
-    # Uma frase longa costuma ter nuance ("menos no abate do clutch") que o entendedor local perde.
-    return not parsed.complete or parsed.parts > 3 or parsed.words > 14
+    # O entendedor local acha as palavras que conhece e pula o resto. Só fica com ele o pedido direto, em que
+    # nada foi pulado; exceções ("menos no último") e frases longas também vão para o Claude.
+    return not parsed.complete or bool(parsed.vague) or parsed.parts > 3 or parsed.words > 14
 
 
 # ---------------------------------------------------------------------------
@@ -435,7 +436,7 @@ def interpret(text: str, p: dict, ctx: C.Ctx, local_hint: dict | None = None,
         if "credit balance" in str(exc).lower():
             _mark_down("a conta da Anthropic está sem créditos")
             raise AIUnavailable("a conta da Anthropic está sem créditos") from exc
-        raise AIUnavailable(f"o Claude não respondeu (erro {exc.status_code})") from exc
+        raise AIUnavailable(f"a Anthropic devolveu o erro {exc.status_code}") from exc
     if resp.stop_reason == "refusal":
         return "O Claude não aceitou esse pedido. Tente descrever a edição de outro jeito.", [], []
     if resp.stop_reason == "max_tokens":

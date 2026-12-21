@@ -130,49 +130,73 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
      conforme o que foi entendido;
    - deixe marcado **Legendas automáticas em português (PT-BR)**: a fala é
      transcrita logo depois da análise.
-2. **Revise na timeline:**
-   - **o que aparece:** miniaturas, forma de onda, curva de intensidade, abates
-     (os seus em vermelho) e tempo morto sombreado;
-   - **os clipes:** azul = destaque, roxo = gancho, vermelho = câmera lenta/zoom;
-   - **comparar a cor:** segure **C** para ver antes e depois;
-   - **quadro exato:** **E** mostra o quadro como vai sair no render.
-3. **Cortes:**
-   - selecione um corte vertical na lista e a prévia vira 9:16;
-   - a timeline passa a mostrar só aquele corte.
-4. **Pré-editar:** refaz tudo com outro modo ou outra duração. Música, faixas e
-   marcadores (**M**) são mantidos, e os marcadores entram sempre no corte.
-5. **Comandos:** escreva o que quer mudar na barra embaixo do vídeo (veja
+2. **Editor:** a tela tem quatro partes:
+   - **à esquerda, as ferramentas por assunto:** Automático, Clipes,
+     Transições, Texto, Mídia, Áudio, Cor, Esconder, Legendas, Verticais,
+     Publicar e Exportar;
+   - **no centro, a prévia**, com a barra de comandos embaixo;
+   - **à direita, o que está selecionado:** clique num clipe, texto, som,
+     imagem ou emenda e os ajustes dele aparecem;
+   - **embaixo, a linha do tempo**, com os botões de corte em cima dela.
+     "Vídeo editado" mostra o resultado e "Gravação inteira" mostra o que
+     ficou de fora.
+3. **Pré-editar:** na aba **Automático**, refaz tudo com outro modo, duração ou
+   pedido. Música, faixas e marcadores (**M**) são mantidos, e os marcadores
+   entram sempre no corte.
+4. **Comandos:** escreva o que quer mudar na barra embaixo do vídeo (veja
    [Comandos](#comandos)).
-6. **Legendas:** as automáticas acompanham cada corte e comando; dá para
-   corrigir o texto à mão (veja [Legendas em PT-BR](#legendas-em-pt-br)).
-7. **Publicar:** títulos, descrição com capítulos, hashtags e thumbnails.
-8. **Exportar:** fila de exportação com progresso e cancelamento. Cada arquivo
-   mostra o loudness e o pico medidos.
+5. **Verticais:** escolha o corte em **Editando** (ou na aba **Verticais**) e a
+   prévia vira 9:16; cada corte tem os próprios clipes, textos e efeitos.
+6. **Publicar:** títulos, descrição com capítulos, hashtags e capas.
+7. **Exportar:** fila com progresso e cancelamento. Cada arquivo mostra o
+   volume e o pico medidos.
+
+Tudo é salvo sozinho. **Ctrl+Z** desfaz, e **Versões** guarda e recupera
+estados inteiros do projeto (uma cópia automática é feita antes de refazer a
+pré-edição).
+
+### Emendas suaves e transições
+
+A pré-edição já entrega o vídeo com as emendas suavizadas: o som de um clipe se
+mistura com o do outro em todos os cortes, e a imagem recebe uma transição
+conforme a distância entre os lances (mais curta dentro do mesmo lance, mais
+longa quando muda a parte do jogo). Um corte novo, feito à mão ou por comando,
+segue o mesmo estilo. Na aba **Transições**:
+
+- **Estilo das emendas** (o vídeo todo de uma vez):
+
+  | Estilo | Como fica |
+  |---|---|
+  | **Suave** (padrão) | dissolver curto e som sempre misturado; bom para vídeo longo |
+  | **Dinâmico** | zoom, chicote e flash alternados; bom para montagem |
+  | **Cinema** | escurece entre as partes e dissolve entre os lances |
+  | **Seco** | corte direto, só o som se mistura um pouco |
+
+- **Uma emenda só:** clique no símbolo entre dois clipes e escolha entre 18
+  transições: dissolver, escurecer, flash, desfocar, zoom, chicote, empurrar e
+  cortina (várias direções), círculo, relógio, diagonal, persianas, glitch e
+  pixelado. A prévia toca a emenda na hora. Arrastar o símbolo muda o ponto do
+  corte.
+
+Nenhuma transição muda a duração do vídeo.
 
 ### Ferramentas de edição
 
-Depois da pré-edição, tudo pode ser ajustado à mão, no vídeo principal e em
-cada corte vertical (cada um tem os próprios textos e efeitos):
-
 | Ferramenta | Onde | O que faz |
 |---|---|---|
-| **Dividir, duplicar, apagar, reordenar** | barra de ferramentas e lista de clipes | corta no cursor (**S**), arrasta as bordas e o meio dos clipes na timeline, liga/desliga (**D**) |
-| **Velocidade e rampa** | painel do clipe | 0,1–8×, com rampa suave de entrada e saída (câmera lenta no abate) |
-| **Zoom com ponto de foco** | painel do clipe → "Ponto do zoom" | clique na prévia onde o zoom deve aproximar (a mira, o kill feed); "Tempo do zoom" faz um empurrão suave |
-| **Congelar quadro** | **F** ou ❄ Congelar | para a imagem no cursor por 0,1–10 s, com zoom lento opcional; o som do jogo pausa e a música continua |
-| **Transições** | painel do clipe | corte seco, escurecer, flash branco ou dissolver, com duração ajustável e "Transição em todos" |
-| **Volume por clipe** | painel do clipe | 0–200% ou mudo, com rampa curta para não estalar |
-| **Textos** | aba **Texto** ou **T** | modelos prontos (título, hype, legenda inferior, chamada), contorno/caixa/sombra, cor, tamanho, entrada pop/fade/deslizar; arraste o texto na prévia (gruda no centro) e a duração na faixa da sequência |
-| **Efeitos sonoros** | barra de ferramentas ou aba **Áudio** | whoosh, impacto, subida, pop e ding no cursor; o som "bate" no ponto marcado; arraste na faixa da sequência |
-| **Logo / marca d'água** | aba **Texto** | PNG com transparência, canto, tamanho e opacidade; nos verticais fica fora da área dos botões do app |
-| **Cor** | aba **Cor** | exposição, contraste, saturação, temperatura, nitidez, LUT, predefinições, comparação **C** |
-| **Áudio** | aba **Áudio** | música com ducking, faixas extras, efeitos automáticos, -14 LUFS e pico ≤ -1 dBTP na exportação |
-| **Legendas** | aba **Legendas** | fala transcrita, palavra por palavra, editável; acompanha as edições |
-| **Comandos** | barra embaixo do vídeo (**/**) | pedidos em português: "mais contraste", "câmera lenta nos abates", "tira os primeiros 10 segundos" |
-
-A **faixa da sequência** (acima da timeline) mostra o vídeo como vai sair:
-clipes, textos e efeitos no tempo final. Clique para ir ao ponto, arraste os
-textos e efeitos para mudar o tempo.
+| **Cortar** | botões da linha do tempo | dividir (**S**), cortar antes (**Q**) ou depois do cursor (**W**), apagar, arrastar as bordas, reordenar arrastando |
+| **Vários clipes** | Ctrl + clique, **Ctrl+A** | muda velocidade, volume, cor e transição de todos de uma vez; copiar, colar e colar só os efeitos |
+| **Velocidade** | painel do clipe | 0,1–8×, com entrada e saída graduais |
+| **Zoom e posição** | painel do clipe | clique na prévia onde o zoom deve aproximar; espelhar a imagem |
+| **Cor e som do clipe** | painel do clipe | brilho, contraste, saturação e volume só daquele clipe, com o som entrando e saindo aos poucos |
+| **Congelar, impacto e replay** | botões da linha do tempo | para a imagem (**F**), dá um soco de zoom, repete o lance em câmera lenta (**R**) |
+| **Texto** | **T** ou aba **Texto** | modelos prontos, estilos e animações; arraste na prévia e na linha do tempo |
+| **Mídia** | aba **Mídia**, ou solte o arquivo no editor | intro e outros vídeos na sequência, imagens e memes por cima, sons próprios |
+| **Narrar** | botão **Narrar** | grava a sua voz enquanto o vídeo toca |
+| **Esconder** | aba **Esconder** | desfoca, pixeliza ou cobre o chat, o nick ou qualquer área desenhada na prévia |
+| **Áudio** | aba **Áudio** | música que abaixa quando você fala, faixas, efeitos sonoros, volume final no padrão das redes |
+| **Cor** | aba **Cor** | correção do vídeo todo, predefinições e LUT; segure **C** para comparar |
+| **Logo** | aba **Texto** | canto, tamanho e transparência; nos verticais, longe dos botões do app |
 
 ### Pedido inicial
 
@@ -202,9 +226,8 @@ no LoL; clutch, headshot e bomba no CS2. Para esses, marque o momento com **M**
 e refaça a pré-edição.
 
 Ao abrir o projeto, o resultado do pedido aparece embaixo do vídeo. Na aba
-**Cortes**, a caixa **Seu pedido** deixa mudar o texto e **Refazer a
-pré-edição com este pedido**. O botão **⚡ Pré-editar** do topo também segue o
-pedido salvo.
+**Automático**, a caixa **O que você espera do vídeo?** deixa mudar o texto, e
+**Pré-editar** refaz a edição com ele.
 
 ### Comandos
 
@@ -225,13 +248,16 @@ comandos anteriores.
 | Som | "música mais baixa", "aumenta a voz", "deixa a música 30%", "melhora a voz" |
 | Cortes | "tira os primeiros 10 segundos", "corta de 1:20 até 1:35", "apaga o segundo clipe", "divide aqui" |
 | Efeitos | "câmera lenta nos abates", "slow nas 3 melhores jogadas", "acelera esse trecho 1.5x", "congela por 2 segundos", "zoom no abate" |
-| Transições | "flash entre os cortes", "escurece o final", "dissolve no começo" |
+| Emendas | "emendas mais suaves", "os cortes estão muito bruscos", "emendas dinâmicas", "transições mais lentas" |
+| Transições | "flash entre os cortes", "transição de chicote entre os clipes", "glitch entre os cortes", "escurece o final", "dissolve no começo" |
+| Um clipe só | "esse clipe preto e branco", "clareia esse clipe", "espelha esse clipe", "o som desse clipe entra aos poucos", "começa o clipe aqui", "termina o clipe aqui" |
+| Replay e esconder | "replay do melhor lance", "esconde o chat", "pixeliza meu nick" |
 | Texto e efeitos | `coloca o texto "QUE JOGADA" no 0:45`, "whoosh nos cortes", "impacto nos abates", "gancho: ACE NO ÚLTIMO ROUND" |
 | Verticais | "fundo desfocado", "facecam em cima no TikTok", "refaz os cortes com 4 por plataforma" |
 | Legendas | "legenda em português", "legenda em inglês nos cortes", "grava a legenda no vídeo", "tira a legenda" |
-| Outros | "logo no canto superior direito", "exporta em 1080p 60 fps", "exporta tudo", "desfaz", "modo LoL" |
+| Outros | "logo no canto superior direito", "exporta em 1080p 60 fps", "exporta tudo", "salva uma versão", "desfaz", "modo LoL" |
 
-**Tudo isso funciona sem IA e sem internet:** o próprio editor entende os
+**Tudo isso funciona sem o Claude e sem internet:** o próprio editor entende os
 pedidos, inclusive:
 - **reclamações:** "tá escuro" clareia, "a voz tá baixa" sobe a voz e abaixa a
   música quando você fala;
@@ -246,11 +272,36 @@ pedidos, inclusive:
 
 Quando algo não é entendido, aparecem sugestões parecidas para clicar.
 
-**Extra opcional (desligado):** dá para mandar ao Claude o que o editor não
-entender. Isso só acontece com `THAUSEM_AI=on`, o pacote de
-`requirements-ai.txt` instalado e uma credencial da Anthropic (`ant auth login`
-ou `ANTHROPIC_API_KEY`). Vai só o pedido e um resumo do projeto, nunca o
-vídeo.
+#### Claude nos comandos
+
+Com o Claude conectado, a barra aceita pedidos livres ("faz parecer um
+documentário do meu comeback", "deixa a segunda metade mais tensa e termina no
+melhor lance"). Clique em **Conectar o Claude**, ao lado da barra, e siga um dos
+dois caminhos:
+
+1. **Pelo navegador (no próprio PC):** rode `ant auth login` num terminal e
+   aprove. É uma conta do Claude Console, separada do claude.ai, e não precisa
+   criar chave.
+2. **Com uma chave:** crie em
+   [platform.claude.com](https://platform.claude.com/keys/api-keys) e cole na
+   tela. Ela fica guardada só no computador (ou servidor) do editor.
+
+O uso é cobrado nessa conta da Anthropic, à parte da assinatura do claude.ai.
+Se você usa o Claude Code no mesmo computador e ele avisar que o `/login` dele
+está expirando, rode `/login` antes de continuar; senão ele pode passar a usar a
+conta do `ant auth login`, e a cobrança vai para ela.
+
+No mesmo botão dá para escolher quando ele é usado:
+
+| Modo | O que acontece |
+|---|---|
+| **Automático** (padrão) | o que o editor entende por inteiro roda na hora, sem custo; o resto vai para o Claude |
+| **Sempre o Claude** | todo comando vai para o Claude |
+| **Só o editor** | nunca usa a internet |
+
+Vão para a Anthropic o pedido, os últimos comandos e um resumo da edição
+(tempos, ajustes, nomes dos clipes e textos na tela), nunca o vídeo nem o som.
+Se o Claude não responder, o comando segue com o entendedor do editor.
 
 ### Legendas em PT-BR
 
@@ -274,21 +325,23 @@ vídeo.
 |---|---|
 | Espaço | tocar / pausar |
 | ← / → | 1 quadro (Shift: 1 s) |
-| Home | início |
+| Home / End | começo / fim |
 | J / L | clipe anterior / próximo |
-| S | dividir o clipe no cursor |
-| F | congelar o quadro do cursor |
-| T | novo texto no cursor |
-| M | marcador (o momento entra sempre na pré-edição) |
-| E | quadro exato do render |
-| / | barra de comandos |
-| C (segurar) | comparar com a cor original |
-| D | ligar/desligar o clipe selecionado |
-| Delete | remover o clipe, texto ou efeito selecionado |
-| Esc | cancelar a escolha do ponto do zoom |
+| S | dividir no cursor |
+| Q / W | cortar do início do clipe até o cursor / do cursor até o fim |
+| D | ligar ou desligar o clipe |
+| Delete | apagar o que está selecionado |
+| Ctrl + clique, Ctrl+A | selecionar vários clipes / todos |
+| Ctrl+C / X / V | copiar, recortar e colar clipes |
+| Ctrl+Shift+C / V | copiar e colar só os efeitos |
+| T / F / R / M | texto / congelar / replay / marcador |
+| / | escrever um comando |
+| C (segurar) | ver sem a correção de cor |
+| E | quadro exato do vídeo final |
+| N | ligar ou desligar o ímã |
+| Roda do mouse na linha do tempo | zoom (Shift: rolar; Shift+Z: ver tudo) |
+| Botão direito | menu do clipe ou da emenda |
 | Ctrl+Z / Ctrl+Shift+Z (ou Ctrl+Y) | desfazer / refazer |
-| Roda do mouse na timeline | zoom (Shift: rolar) |
-| Duplo clique na timeline | novo clipe (no ruler: apaga o marcador) |
 
 ## Configuração
 
@@ -313,9 +366,9 @@ Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
 | `THAUSEM_HOST` / `THAUSEM_PORT` | `127.0.0.1` / `8765` | onde o `run.py` escuta |
 | `THAUSEM_HWACCEL` | vazio | decodificação por placa de vídeo na análise (`auto`, `cuda`, `d3d11va`...); vazio = CPU, o mais seguro |
 | `THAUSEM_FFMPEG` / `THAUSEM_FFPROBE` | PATH | caminho de um FFmpeg específico |
-| `THAUSEM_AI` | `off` | `on` liga o extra opcional do Claude (precisa de `requirements-ai.txt` e credencial) |
-| `ANTHROPIC_API_KEY` | vazio | credencial do extra opcional (no PC, `ant auth login` também serve) |
-| `THAUSEM_AI_MODEL` / `THAUSEM_AI_EFFORT` | Claude Opus (veja `thausem/ai.py`) / `low` | modelo e esforço do extra opcional |
+| `THAUSEM_AI` | `on` | `off` desliga o Claude nos comandos deste servidor |
+| `ANTHROPIC_API_KEY` | vazio | chave do Claude, em vez de conectar pela tela |
+| `THAUSEM_AI_MODEL` / `THAUSEM_AI_EFFORT` | Claude Opus (veja `thausem/ai.py`) / `low` | modelo e esforço do Claude |
 
 ## Estrutura
 
@@ -334,12 +387,16 @@ thausem/
   commands.py           operações de edição pedidas por comando (cor, ritmo, estilos, cortes...)
   command_parser.py     entendedor de comandos em português (offline): reclamações, estilos, erros de digitação
   brief.py              pedido inicial: duração, lances, ordem, ritmo e cortes, nos três modos
-  ai.py                 extra opcional e desligado: comandos livres com o Claude
+  ai.py                 comandos livres com o Claude (sem conexão, vale o command_parser)
+  transitions.py        as transições, os estilos de emenda e a mistura de imagem e som
+  library.py            mídia importada: vídeos, imagens, sons e narração
+  versions.py           versões salvas do projeto
   beats.py              BPM, batidas, drop e cortes na batida
   sfx.py                whoosh e impacto sintetizados
   publish.py            títulos, capítulos, hashtags, thumbnails
   server.py             API FastAPI, fila de tarefas, login, envio em partes
-  web/                  interface (HTML/CSS/JS puro, sem build)
+  web/                  interface (HTML/CSS/JS puro, sem build): core, player, preview,
+                        timeline, tools, panels, commands e main
   assets/fonts/         fonte Anton (OFL) para os textos
 tests/                  vídeos sintéticos com abates em tempos conhecidos + testes
 deploy/                 Caddyfile e nginx.conf
@@ -350,7 +407,7 @@ Dockerfile, docker-compose.yml, docker-compose.gpu.yml
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q
+python -m pytest -q -n 4
 ```
 
 Os testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
@@ -365,10 +422,11 @@ verificam:
 - **ferramentas de edição:** congelar, transições, volume por clipe, textos,
   efeitos e logo, inclusive uma exportação com tudo junto na duração exata;
 - **gravação corrompida:** não trava a análise;
-- **comandos sem IA:** mais de cem frases em português (incluindo
-  reclamações, estilos e erros de digitação) viram as operações certas, e cada
-  operação muda o projeto como esperado (o extra do Claude é testado com um
-  cliente simulado, sem rede);
+- **emendas:** o som se mistura em todo corte, cada transição sai com a duração
+  certa e um corte novo segue o estilo escolhido;
+- **comandos:** mais de cem frases em português (incluindo reclamações, estilos
+  e erros de digitação) viram as operações certas, e cada operação muda o
+  projeto como esperado (o Claude é testado com um cliente simulado, sem rede);
 - **pedido inicial:** pedidos de LoL, CS2 e Livre mudam a duração, os lances
   escolhidos (só 3K, por exemplo), a ordem e os cortes, e os comandos do pedido
   são aplicados depois da pré-edição;

@@ -18,9 +18,9 @@ jobs:
       - name: Dependências
         run: pip install -r requirements-dev.txt
       - name: Testes
-        run: pytest -q
+        run: pytest -q -n 4
       - name: Interface (sintaxe)
-        run: node --check thausem/web/app.js
+        run: for f in thausem/web/*.js; do node --check "$f" || exit 1; done
 
   docker:
     runs-on: ubuntu-24.04

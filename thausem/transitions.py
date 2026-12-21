@@ -206,6 +206,41 @@ def apply_joins(clips: list[dict], style: str, only_auto: bool = False) -> int:
     return n
 
 
+def joint_keys(clips: list[dict]) -> set[str]:
+    """Os cortes de verdade da sequência, pelos clipes e pelos pontos da gravação que se encontram."""
+    out, prev = set(), None
+    for c in clips:
+        if not c.get("enabled", True):
+            continue
+        if prev is not None and not same_image(prev, c):
+            out |= set(_joint(prev, c))
+        prev = c
+    return out
+
+
+def _joint(a: dict, b: dict) -> tuple[str, str]:
+    return (f"{a.get('id')}>{b.get('id')}",
+            f"{a.get('media')}@{float(a['end']):.2f}>{b.get('media')}@{float(b['start']):.2f}")
+
+
+def smooth_new(clips: list[dict], before: set[str], style: str) -> int:
+    """Cortes que nasceram numa edição (clipe apagado, aparado, colado) ganham a transição do estilo.
+
+    Os que já existiam ficam como estão, inclusive os cortes secos escolhidos à mão."""
+    n, prev = 0, None
+    for c in clips:
+        if not c.get("enabled", True):
+            continue
+        if prev is not None and not c.get("transition") and not same_image(prev, c) and not before & set(_joint(prev, c)):
+            pair = [dict(prev), dict(c)]
+            apply_joins(pair, style)
+            if pair[1].get("transition"):
+                set_transition(c, pair[1]["transition"], pair[1]["transition_dur"], auto=True)
+                n += 1
+        prev = c
+    return n
+
+
 def _length(c: dict) -> float:
     if c.get("freeze"):
         return float(c.get("hold", 1.0) or 1.0)

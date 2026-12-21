@@ -186,3 +186,22 @@ def test_still_matches_transition(lib, tmp_path):
 def test_deleted_media_is_skipped(lib, tmp_path):
     out, _ = _render(lib, tmp_path, {"timeline": [{"media": "sumiu", "start": 0, "end": 2}, _clip(2, 4)]})
     assert _frames(out) == 60
+
+
+def test_new_cuts_follow_the_join_style():
+    clip = lambda i, a, b, **k: {"id": i, "start": a, "end": b, "speed": 1, "enabled": True, "group": i, **k}
+    clips = [clip("a", 0, 5), clip("b", 5, 9), clip("c", 20, 25), clip("d", 40, 45)]
+    before = transitions.joint_keys(clips)
+    # "a" e "b" seguem sem corte; os cortes secos que já existiam ficam como estão.
+    assert transitions.smooth_new(clips, before, "suave") == 0
+    # Dividir "b" não é um corte novo, nem muda o corte seco que vinha depois dele.
+    split = [clips[0], clip("b", 5, 7), clip("b2", 7, 9), *clips[2:]]
+    assert transitions.smooth_new(split, before, "suave") == 0
+    # Apagar "c" junta "b" com "d": a emenda nova é suave, e marcada como automática.
+    left = [dict(c) for c in (clips[0], clips[1], clips[3])]
+    assert transitions.smooth_new(left, before, "suave") == 1
+    assert left[2]["transition"] == "dissolve" and left[2]["tr_auto"] is True
+    assert "transition" not in left[1]
+    # No estilo seco, continua corte direto.
+    left = [dict(c) for c in (clips[0], clips[1], clips[3])]
+    assert transitions.smooth_new(left, before, "seco") == 0 and "transition" not in left[2]

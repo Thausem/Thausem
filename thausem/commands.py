@@ -32,7 +32,7 @@ from . import autoedit, beats
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, get_profile, short_rule
 from .retime import FREEZE_SPAN, clip_out_length, clip_pieces, sequence, src_to_out_in_clip, timeline_length
 from .transitions import (JOIN_STYLES, TRANSITION_DEFAULT, TRANSITIONS as TRANSITION_INFO, apply_joins, contiguous,
-                          is_source, joins_of, same_image, set_transition)
+                          is_source, joins_of, joint_keys, same_image, set_transition, smooth_new)
 
 PACE_REGIONS = {"start": "no começo", "middle": "no meio", "end": "no final", "all": ""}
 # segundos mínimos guardados antes e depois do lance ao tirar as partes paradas
@@ -682,12 +682,20 @@ def apply_ops(p: dict, ops: list[dict], ctx: Ctx) -> Outcome:
         op = clean_op(raw)
         if op is None:
             continue
+        cuts = {k: joint_keys(clips) for k, clips in _sequences(p)}
         try:
             fn = _HANDLERS[op["op"]]
             fn(p, op, ctx, out)
         except CommandError as exc:
             out.failed.append(str(exc))
+        for k, clips in _sequences(p):          # um corte novo não nasce seco: segue o estilo das emendas
+            if k in cuts:
+                smooth_new(clips, cuts[k], joins_of(p)["style"] if k == "main" else "dinamico")
     return out
+
+
+def _sequences(p: dict) -> list[tuple[str, list[dict]]]:
+    return [("main", p.get("timeline") or []), *((s.get("id") or "", s.get("clips") or []) for s in p.get("shorts") or [])]
 
 
 class CommandError(Exception):

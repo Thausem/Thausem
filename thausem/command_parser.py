@@ -337,19 +337,21 @@ emenda emendas brusco bruscos chicote replay esconde esconder minimapa espelha e
 _FIX_SET = set(FIX_WORDS)
 
 
-def _module_words() -> tuple[set[str], tuple[str, ...]]:
+def _module_words(module: str = __name__) -> tuple[set[str], tuple[str, ...]]:
     """Palavras e radicais que aparecem nas regras (para não "corrigir" o que já é entendido)."""
     import inspect
     import sys
-    src = strip_accents(inspect.getsource(sys.modules[__name__]).lower())
+    src = strip_accents(inspect.getsource(sys.modules[module]).lower())
     src = re.sub(r'"""[\s\S]*?"""', " ", src)              # textos de explicação e a lista FIX_WORDS
     src = re.sub(r"#[^\n]*", " ", src)                      # comentários (têm exemplos com erros)
+    src = re.sub(r'small_words = set\("""[\s\S]*?"""', " ", src)
     src = re.sub(r"\bABBREV = \{[\s\S]*?\n\}", " ", src)    # as abreviações têm a forma errada também
     stems = tuple(sorted({m for m in re.findall(r"([a-z]{4,})\\w\*", src)}, key=len, reverse=True))
     return set(re.findall(r"[a-z]{2,}", src)), stems
 
 
 _KNOWN: tuple[set[str], tuple[str, ...]] | None = None
+_KNOWN_ALL: tuple[set[str], tuple[str, ...]] | None = None
 
 
 def _dist(a: str, b: str, limit: int) -> int:
@@ -389,6 +391,44 @@ def _fix_word(w: str) -> str | None:
         elif d == best_d and cand != best:
             tie = True
     return best if best and best_d <= limit and not tie else None
+
+
+# Palavras comuns que não mudam o pedido: não contam como "não entendidas"
+SMALL_WORDS = set("""
+voce voces estou esta esse essa isso este nesse nessa neste nesta aquele aquela aqui agora entao assim tambem ainda
+apenas favor queria quero gostaria poderia pode podia preciso gente cara mano minha minhas meus nosso nossa seus suas
+todo toda todos todas cada mesmo mesma coisa coisas negocio parte partes hora vezes outro outra outros outras algum
+alguma alguns algumas nada bastante bem super hiper demais pouquinho pouquinha tantinho fica ficar ficando ficasse
+fazer faca fazendo faria muda mudar mudando troca trocar aplica aplicar bota botar poe por ponha usa usar vamos
+sobre dentro depois antes durante entre onde qual quais como tudo quase logo mais menos melhor melhorar melhora
+fique fiquem deixe deixei clima nick teamfight teamfights
+""".split())
+
+# Exceções e condições ("menos no último", "quando ninguém fala"): as regras não sabem seguir isso
+NUANCE_RE = re.compile(r"\b(?:exceto|a nao ser|menos (?:n[oa]s? |em |d[oa]s? |quando )\w+(?: \w+)?|so quando \w+(?: \w+)?|"
+                       r"(?:quando|enquanto|sempre que|toda vez que) \w+(?: \w+){0,2}|sem mexer \w+(?: \w+)?|"
+                       r"(?:mas|porem) (?:sem|nao|so|deixa|mantem)\b(?: \w+){0,2})")
+
+
+def loose_words(n: str) -> list[str]:
+    """Palavras de um trecho já normalizado que nenhuma regra conhece ("documentario", "comeback").
+
+    As regras acham o que reconhecem e pulam o resto; esta lista diz o que foi pulado.
+    """
+    global _KNOWN_ALL
+    if _KNOWN_ALL is None:
+        from . import brief
+        (w1, s1), (w2, s2) = _module_words(), _module_words(brief.__name__)     # as regras do pedido inicial contam
+        _KNOWN_ALL = (w1 | w2, tuple({*s1, *s2}))
+    words, stems = _KNOWN_ALL
+    out: list[str] = []
+    for w in re.findall(r"[a-z]{4,}", n):
+        base = w[:-1] if w.endswith("s") else w
+        if w in words or base in words or w in _FIX_SET or base in _FIX_SET or w in SMALL_WORDS or w.startswith(stems):
+            continue
+        if w not in out:
+            out.append(w)
+    return out
 
 
 def normalize(n: str) -> tuple[str, list[tuple[str, str]]]:
@@ -1510,6 +1550,9 @@ class Parsed:
     fixes: list[tuple[str, str]] = field(default_factory=list)     # (escrito, entendido como)
     sources: list[str] = field(default_factory=list)                # trecho escrito de cada operação
     words: int = 0
+    loose: list[str] = field(default_factory=list)                  # palavras que nenhuma regra conhece, nos trechos entendidos
+    nuance: list[str] = field(default_factory=list)                 # exceções e condições que as regras não seguem
+    vague: list[str] = field(default_factory=list)                  # trechos entendidos só em parte (loose ou nuance)
 
     @property
     def complete(self) -> bool:
@@ -1546,6 +1589,9 @@ def parse(text: str, ctx: dict | None = None, extra_rules: list | None = None) -
     last_scope: dict = {}
     fixes: list[tuple[str, str]] = []
     sources: list[str] = []
+    loose: list[str] = []
+    nuance: list[str] = []
+    vague: list[str] = []
     for a, b in parts:
         seg_n, seg_fixes = normalize(n_m[a:b].strip())
         seg_raw = raw[a:b].strip()
@@ -1563,6 +1609,11 @@ def parse(text: str, ctx: dict | None = None, extra_rules: list | None = None) -
         if res is None:
             unknown.append(seg_raw)
             continue
+        lw, nu = loose_words(seg_n), NUANCE_RE.findall(seg_n)
+        if lw or nu:
+            loose += [w for w in lw if w not in loose]
+            nuance += nu
+            vague.append(seg_raw)
         hints += [o["text"] for o in res if o.get("op") == "_hint"]
         res = [o for o in res if o.get("op") != "_hint"]
         # "no tiktok, fundo desfocado e legenda": as partes seguintes valem para o mesmo vídeo
@@ -1580,7 +1631,7 @@ def parse(text: str, ctx: dict | None = None, extra_rules: list | None = None) -
     # dois pedidos de modo no mesmo comando: vale o último
     modes = [i for i, o in enumerate(ops) if o["op"] == "mode"]
     keep = [i for i, o in enumerate(ops) if o["op"] != "mode" or i == modes[-1]]
-    return Parsed([ops[i] for i in keep], unknown, len(parts), hints, fixes, [sources[i] for i in keep], len(raw.split()))
+    return Parsed([ops[i] for i in keep], unknown, len(parts), hints, fixes, [sources[i] for i in keep], len(raw.split()), loose, nuance, vague)
 
 
 GLOBAL_OPS = {"undo", "redo", "mode", "color", "color_preset", "audio", "export_settings", "end_screen", "end_fade",

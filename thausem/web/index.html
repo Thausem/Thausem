@@ -17,23 +17,65 @@
     <feColorMatrix id="ccSat" type="saturate" values="1"/>
     <feColorMatrix id="ccTemp" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
   </filter>
+  <defs>
+    <symbol id="i-auto" viewBox="0 0 24 24"><path d="M4 20 15 9M13 4v3M19 10h3M17.5 5.5l2-2M18 14v2M9 5V3M8 4h2M3 9h2"/><path d="m14 8 2 2"/></symbol>
+    <symbol id="i-clips" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14M3 12h5M16 12h5"/></symbol>
+    <symbol id="i-trans" viewBox="0 0 24 24"><rect x="3" y="6" width="11" height="12" rx="2"/><path d="M10 6h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></symbol>
+    <symbol id="i-media" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/></symbol>
+    <symbol id="i-audio" viewBox="0 0 24 24"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-color" viewBox="0 0 24 24"><path d="M12 3s6.5 6.6 6.5 11a6.5 6.5 0 0 1-13 0C5.500 9.600 12 3 12 3z"/><path d="M12 17.500a3.500 3.500 0 0 0 3.500-3.500"/></symbol>
+    <symbol id="i-hide" viewBox="0 0 24 24"><path d="M4 4l16 16M9.900 5.200A9.800 9.800 0 0 1 12 5c6 0 9.500 7 9.500 7a16 16 0 0 1-3 3.800M6.200 6.900A16 16 0 0 0 2.500 12S6 19 12 19a9.300 9.300 0 0 0 4.300-1"/><path d="M10 10.200a3 3 0 0 0 3.900 3.900"/></symbol>
+    <symbol id="i-caps" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 14h4M13 14h4M7 11h2M11 11h6"/></symbol>
+    <symbol id="i-shorts" viewBox="0 0 24 24"><rect x="7" y="2.500" width="10" height="19" rx="2"/><path d="m11 9.500 3.500 2.500-3.500 2.500z"/></symbol>
+    <symbol id="i-publish" viewBox="0 0 24 24"><path d="M4 12 20 4l-5 16-3.500-6.500z"/><path d="M11.500 13.500 20 4"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M8 11l4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.500 12a8.500 8.500 0 1 0 2.600-6.100L3.500 8.500"/><path d="M3.500 3.500v5h5M12 7.500V12l3 2"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .9-1 1.700M12 16.800v.1"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7M6 10v9h12v-9"/></symbol>
+    <symbol id="i-split" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.800"/><circle cx="6" cy="18" r="2.800"/><path d="M8.300 7.600 20 17M8.300 16.400 20 7"/></symbol>
+    <symbol id="i-triml" viewBox="0 0 24 24"><path d="M9 4v16M13 8h7v8h-7M6 12H3M5 10l-2 2 2 2"/></symbol>
+    <symbol id="i-trimr" viewBox="0 0 24 24"><path d="M15 4v16M11 8H4v8h7M18 12h3M19 10l2 2-2 2"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-freeze" viewBox="0 0 24 24"><path d="M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9M9.500 4.500 12 7l2.500-2.500M9.500 19.500 12 17l2.500 2.500"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.500-5.800L4 8.500"/><path d="M4 4v4.500h4.500"/><path d="m10.500 9 4.500 3-4.500 3z"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
+    <symbol id="i-magnet" viewBox="0 0 24 24"><path d="M5 4h4v8a3 3 0 0 0 6 0V4h4v8a7 7 0 0 1-14 0zM5 8h4M15 8h4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path class="f" d="M7 4.500v15l12-7.500z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path class="f" d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14"/><path class="f" d="M19 5v14L8.500 12z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14"/><path class="f" d="M5 5v14l10.500-7z"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500zM16 9.500l5 5M21 9.500l-5 5"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 12h18M6.500 8.500 3 12l3.500 3.500M17.500 8.500 21 12l-3.500 3.500"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.500 13.800 10l6.700 2-6.700 2L12 20.500 10.200 14l-6.700-2 6.700-2z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.500 10.900c.6.500 1 1.200 1 2.100h5c0-.9.400-1.600 1-2.100A6 6 0 0 0 12 3z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m5 17 5-4 3 2.500 3-3 4 4"/></symbol>
+  </defs>
 </svg>
 
 <header class="topbar">
-  <div class="brand"><span class="logo">▶</span> Thausem <small>Editor</small></div>
-  <input class="proj-name hidden" id="projName" type="text" title="Nome do projeto" maxlength="120">
+  <div class="brand"><span class="logo">▶</span> <span class="bname">Thausem</span></div>
+  <input class="proj-name ed-only hidden" id="projName" type="text" title="Nome do projeto (clique para mudar)" maxlength="120" aria-label="Nome do projeto">
+  <span class="save-state ed-only hidden" id="saveState" title="O projeto é salvo sozinho a cada mudança">Salvo</span>
   <span class="spacer"></span>
-  <div class="top-controls hidden" id="topControls">
-    <div class="seg" id="modeSeg" title="Modo de edição"></div>
-    <select id="fmtSel" title="Formato do vídeo principal"></select>
-    <label class="dur" title="Duração do vídeo principal (mm:ss)">Duração <input type="text" id="targetInput" value="10:00"></label>
-    <button class="btn primary" id="btnAuto" title="Refaz a pré-edição automática com o modo, formato e duração escolhidos">⚡ Pré-editar</button>
-    <button class="btn icon" id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
-    <button class="btn icon" id="btnRedo" title="Refazer (Ctrl+Shift+Z)">↷</button>
-    <button class="btn icon" id="btnHome" title="Projetos">☰</button>
+  <div class="top-controls ed-only hidden" id="topControls">
+    <button class="btn icon" id="btnUndo" title="Desfazer (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+    <button class="btn icon" id="btnRedo" title="Refazer (Ctrl+Shift+Z)"><svg class="ic"><use href="#i-redo"/></svg></button>
+    <button class="btn" id="btnVersions" title="Salvar uma versão da edição e voltar a ela depois"><svg class="ic"><use href="#i-history"/></svg><span>Versões</span></button>
+    <button class="btn" id="btnHelp" title="Atalhos do teclado (?)"><svg class="ic"><use href="#i-help"/></svg><span>Atalhos</span></button>
+    <button class="btn" id="btnHome" title="Voltar para a lista de projetos"><svg class="ic"><use href="#i-home"/></svg><span>Projetos</span></button>
+    <button class="btn primary" id="btnExport" title="Escolher o que exportar"><svg class="ic"><use href="#i-export"/></svg><span>Exportar</span></button>
   </div>
   <button class="btn small hidden" id="btnLogout" title="Sair">Sair</button>
 </header>
+
+<section id="boot" class="boot"><p class="muted">Abrindo o editor…</p></section>
 
 <section id="login" class="login hidden">
   <form class="home-card login-card" id="loginForm">
@@ -47,9 +89,9 @@
 <section id="home" class="home hidden">
   <div class="home-card">
     <h1>Novo projeto</h1>
-    <p class="muted">Envie a gameplay, escolha o jogo, o formato e a duração. O editor analisa imagem e áudio, corta
-      as melhores partes, corrige cor e som e já monta os cortes verticais para TikTok, Reels e Shorts.
-      Tudo o que for automático continua editável.</p>
+    <p class="muted">Envie a gameplay e diga o que você espera. O editor corta as melhores partes, corrige cor e som e já monta
+      os cortes verticais para TikTok, Reels e Shorts. Tudo o que for automático continua editável.</p>
+    <h2 class="step"><span>1</span> O vídeo</h2>
     <div class="drop" id="drop">
       <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.avi,.flv,.ts,.m2ts,.wmv">
       <div class="drop-inner"><b>Arraste o vídeo aqui</b><span>ou clique para escolher (MP4, MKV, MOV…)</span><em id="fileName"></em></div>
@@ -57,14 +99,16 @@
     <details class="pathbox hidden" id="pathBox"><summary>…ou abrir um arquivo pelo caminho no servidor</summary>
       <input type="text" id="pathInput" placeholder="/caminho/para/gameplay.mp4">
     </details>
+    <h2 class="step"><span>2</span> O jogo</h2>
     <div class="mode-cards" id="modeCards"></div>
+    <h2 class="step"><span>3</span> O que você espera do vídeo? <small class="muted">opcional</small></h2>
     <div class="brief" id="briefBox">
-      <label for="briefInput"><b>O que você espera do vídeo?</b>
-        <span class="muted small">Opcional. Escreva como falaria com um editor; funciona sem internet.</span></label>
+      <label for="briefInput"><span class="muted small" id="briefWho">Escreva como falaria com um editor. Funciona sem internet.</span></label>
       <textarea id="briefInput" rows="3" maxlength="1000" spellcheck="true"></textarea>
       <div class="brief-chips" id="briefChips"></div>
       <div class="brief-out hidden" id="briefOut" aria-live="polite"></div>
     </div>
+    <h2 class="step"><span>4</span> Formato e duração</h2>
     <div class="fmt-cards" id="fmtCards"></div>
     <div class="row">
       <label>Duração do vídeo principal <input type="text" id="newTarget" value="10:00" title="mm:ss"></label>
@@ -81,96 +125,132 @@
   <div class="home-card recent">
     <h2>Projetos</h2>
     <div id="recentList" class="recent-list"><p class="muted">Nenhum projeto ainda.</p></div>
+    <h2>Claude nos comandos</h2>
+    <div id="homeAi" class="home-ai"></div>
     <p class="muted small" id="serverInfo"></p>
   </div>
 </section>
 
 <section id="editor" class="editor hidden">
+  <nav class="rail" id="tabs" aria-label="Ferramentas">
+    <button data-tab="auto" title="Pré-edição automática: jogo, formato, duração e o seu pedido"><svg class="ic"><use href="#i-auto"/></svg><span>Automático</span></button>
+    <button data-tab="clips" title="Lista de clipes, ordem e marcadores"><svg class="ic"><use href="#i-clips"/></svg><span>Clipes</span></button>
+    <button data-tab="trans" title="Emendas suaves e transições"><svg class="ic"><use href="#i-trans"/></svg><span>Transições</span></button>
+    <button data-tab="text" title="Textos, títulos e logo"><svg class="ic"><use href="#i-text"/></svg><span>Texto</span></button>
+    <button data-tab="media" title="Intro, imagens, sons e narração"><svg class="ic"><use href="#i-media"/></svg><span>Mídia</span></button>
+    <button data-tab="audio" title="Faixas, mixagem, efeitos sonoros e música"><svg class="ic"><use href="#i-audio"/></svg><span>Áudio</span></button>
+    <button data-tab="color" title="Cor do vídeo e LUT"><svg class="ic"><use href="#i-color"/></svg><span>Cor</span></button>
+    <button data-tab="hide" title="Esconder chat, nick ou notificação"><svg class="ic"><use href="#i-hide"/></svg><span>Esconder</span></button>
+    <button data-tab="captions" title="Legendas automáticas em português"><svg class="ic"><use href="#i-caps"/></svg><span>Legendas</span></button>
+    <button data-tab="shorts" title="Cortes para TikTok, Reels e Shorts"><svg class="ic"><use href="#i-shorts"/></svg><span>Verticais</span></button>
+    <button data-tab="publish" title="Títulos, descrição, capítulos e capas"><svg class="ic"><use href="#i-publish"/></svg><span>Publicar</span></button>
+    <button data-tab="export" title="Exportar os vídeos prontos"><svg class="ic"><use href="#i-export"/></svg><span>Exportar</span></button>
+  </nav>
+
+  <aside class="panel side" id="side">
+    <div class="tab on" id="tab-auto"></div>
+    <div class="tab" id="tab-clips"></div>
+    <div class="tab" id="tab-trans"></div>
+    <div class="tab" id="tab-text"></div>
+    <div class="tab" id="tab-media"></div>
+    <div class="tab" id="tab-audio"></div>
+    <div class="tab" id="tab-color"></div>
+    <div class="tab" id="tab-hide"></div>
+    <div class="tab" id="tab-captions"></div>
+    <div class="tab" id="tab-shorts"></div>
+    <div class="tab" id="tab-publish"></div>
+    <div class="tab" id="tab-export"></div>
+  </aside>
+
   <div class="viewer-col">
     <div class="viewer" id="viewer">
       <canvas id="screen"></canvas>
       <img id="exact" class="exact hidden" alt="Quadro exato do render">
       <video id="video" preload="auto" playsinline></video>
+      <video id="video2" preload="auto" playsinline></video>
+      <video id="video3" preload="auto" playsinline></video>
       <audio id="music" preload="auto"></audio>
+      <div class="cmd-reply hidden" id="cmdReply" aria-live="polite"></div>
       <div class="busy hidden" id="busy"><div class="spinner"></div><b id="busyMsg">Analisando…</b><div class="bar"><div id="busyBar"></div></div><small class="muted" id="busyHint"></small></div>
     </div>
     <div class="transport">
-      <div class="seg small" id="playMode">
-        <button data-v="edit" class="on" title="Toca só os clipes, na ordem final">Editado</button>
-        <button data-v="source" title="Toca o vídeo original">Original</button>
+      <div class="tr-side">
+        <span class="tc" id="tc">00:00.0</span>
+        <span class="outlen" id="outLen"></span>
       </div>
-      <button class="btn icon" id="btnPrev" title="Clipe anterior">⏮</button>
-      <button class="btn icon play" id="btnPlay" title="Play/Pause (Espaço)">▶</button>
-      <button class="btn icon" id="btnNext" title="Próximo clipe">⏭</button>
-      <span class="tc" id="tc">00:00.0</span>
-      <span class="spacer"></span>
-      <button class="btn small" id="btnExact" title="Mostra o quadro exatamente como será exportado (E)">Quadro exato</button>
-      <button class="btn small" id="btnCompare" title="Segure para ver sem correção de cor">Antes/Depois</button>
-      <button class="btn small on" id="btnSafe" title="Mostra as áreas cobertas pela interface do app nos verticais">Área segura</button>
-      <span class="outlen" id="outLen"></span>
+      <div class="tr-mid">
+        <button class="btn icon ghost" id="btnPrev" title="Clipe anterior (J)"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button class="btn icon play" id="btnPlay" title="Tocar ou pausar (Espaço)"><svg class="ic"><use href="#i-play"/></svg></button>
+        <button class="btn icon ghost" id="btnNext" title="Próximo clipe (L)"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="tr-side end">
+        <button class="btn icon ghost" id="btnMute" title="Som da prévia"><svg class="ic"><use href="#i-vol"/></svg></button>
+        <input type="range" id="volume" min="0" max="1" step="0.05" value="1" title="Volume da prévia (não muda o vídeo exportado)" aria-label="Volume da prévia">
+        <button class="btn small" id="btnCompare" title="Segure para ver sem correção de cor (C)">Antes</button>
+        <button class="btn small on" id="btnSafe" title="Mostra as áreas cobertas pela interface do app nos verticais">Área do app</button>
+        <button class="btn small" id="btnExact" title="Mostra o quadro exatamente como será exportado (E)">Quadro exato</button>
+      </div>
     </div>
-    <form class="cmdbar" id="cmdBar" autocomplete="off">
-      <span class="cmd-ico" aria-hidden="true">✦</span>
-      <input type="text" id="cmdInput" maxlength="600" enterkeyhint="send"
-             placeholder="Diga o que mudar: “mais contraste”, “deixa com 8 minutos”, “câmera lenta nos abates”…"
-             title="Comandos de edição em português (atalho: /). ↑ e ↓ trazem os comandos anteriores.">
-      <button class="btn primary" id="cmdGo" type="submit">Aplicar</button>
-    </form>
-    <div class="cmd-out" id="cmdOut">
-      <div class="cmd-reply hidden" id="cmdReply"></div>
-      <div class="cmd-chips" id="cmdChips"></div>
+    <div class="cmdwrap" id="cmdOut">
+      <div class="cmd-ideas hidden" id="cmdIdeas"></div>
+      <form class="cmdbar" id="cmdBar" autocomplete="off">
+        <button class="ai-pill" id="aiPill" type="button" title="Quem interpreta os comandos"><svg class="ic"><use href="#i-spark"/></svg><span id="aiPillText">Comandos</span></button>
+        <input type="text" id="cmdInput" maxlength="600" enterkeyhint="send" aria-label="Comando de edição"
+               placeholder="Diga o que mudar: “deixa as emendas mais suaves”, “tá escuro”, “deixa com 8 minutos”…"
+               title="Comandos de edição em português (atalho: /). ↑ e ↓ trazem os comandos anteriores.">
+        <button class="btn icon ghost" id="btnIdeas" type="button" title="Ideias de comandos"><svg class="ic"><use href="#i-bulb"/></svg></button>
+        <button class="btn primary" id="cmdGo" type="submit">Aplicar</button>
+      </form>
     </div>
   </div>
 
-  <aside class="panel">
-    <nav class="tabs" id="tabs">
-      <button data-tab="clips" class="on">Cortes</button>
-      <button data-tab="text">Texto</button>
-      <button data-tab="color">Cor</button>
-      <button data-tab="audio">Áudio</button>
-      <button data-tab="shorts">Verticais</button>
-      <button data-tab="captions">Legendas</button>
-      <button data-tab="publish">Publicar</button>
-      <button data-tab="export">Exportar</button>
-    </nav>
-    <div class="tab on" id="tab-clips"></div>
-    <div class="tab" id="tab-text"></div>
-    <div class="tab" id="tab-color"></div>
-    <div class="tab" id="tab-audio"></div>
-    <div class="tab" id="tab-shorts"></div>
-    <div class="tab" id="tab-captions"></div>
-    <div class="tab" id="tab-publish"></div>
-    <div class="tab" id="tab-export"></div>
-  </aside>
+  <aside class="panel insp" id="inspector"></aside>
 
   <div class="timeline-wrap">
     <div class="tl-toolbar">
-      <span class="seq-badge" id="seqBadge">Vídeo principal</span>
+      <label class="seq-pick" title="Qual vídeo você está editando"><span class="muted">Editando</span><select id="seqSel"></select></label>
       <div class="tools" id="tools">
-        <button class="tool" data-tool="split" title="Dividir o clipe no cursor (S)">✂ <span>Dividir</span></button>
-        <button class="tool" data-tool="dup" title="Duplicar o clipe selecionado">⧉ <span>Duplicar</span></button>
-        <button class="tool" data-tool="del" title="Apagar o clipe, texto ou efeito selecionado (Delete)">🗑 <span>Apagar</span></button>
-        <button class="tool" data-tool="freeze" title="Congelar o quadro do cursor (F)">❄ <span>Congelar</span></button>
-        <button class="tool" data-tool="impact" title="Câmera lenta com rampa + zoom no clipe selecionado">⚡ <span>Impacto</span></button>
-        <button class="tool" data-tool="text" title="Texto no cursor (T)">T <span>Texto</span></button>
-        <select class="tool" id="sfxQuick" title="Efeito sonoro no cursor">
-          <option value="">♪ Efeito sonoro</option>
-          <option value="whoosh">Whoosh</option><option value="impact">Impacto</option><option value="riser">Subida</option>
-          <option value="pop">Pop</option><option value="ding">Ding</option>
-        </select>
+        <button class="tool" data-tool="split" title="Dividir o clipe no cursor (S)"><svg class="ic"><use href="#i-split"/></svg><span>Dividir</span></button>
+        <button class="tool" data-tool="trimStart" title="Apagar do começo do clipe até o cursor (Q)"><svg class="ic"><use href="#i-triml"/></svg><span>Cortar antes</span></button>
+        <button class="tool" data-tool="trimEnd" title="Apagar do cursor até o fim do clipe (W)"><svg class="ic"><use href="#i-trimr"/></svg><span>Cortar depois</span></button>
+        <button class="tool" data-tool="del" title="Apagar o que está selecionado (Delete)"><svg class="ic"><use href="#i-trash"/></svg><span>Apagar</span></button>
+        <i class="sep"></i>
+        <button class="tool" data-tool="dup" title="Duplicar o clipe selecionado"><svg class="ic"><use href="#i-dup"/></svg><span>Duplicar</span></button>
+        <button class="tool" data-tool="freeze" title="Congelar o quadro do cursor (F)"><svg class="ic"><use href="#i-freeze"/></svg><span>Congelar</span></button>
+        <button class="tool" data-tool="impact" title="Impacto: câmera lenta com rampa e zoom no lance"><svg class="ic"><use href="#i-bolt"/></svg><span>Impacto</span></button>
+        <button class="tool" data-tool="replay" title="Replay: repete o lance em câmera lenta (R)"><svg class="ic"><use href="#i-replay"/></svg><span>Replay</span></button>
+        <i class="sep"></i>
+        <button class="tool" data-tool="text" title="Texto no cursor (T)"><svg class="ic"><use href="#i-text"/></svg><span>Texto</span></button>
+        <button class="tool" data-tool="mic" title="Gravar narração a partir do cursor"><svg class="ic"><use href="#i-mic"/></svg><span>Narrar</span></button>
+        <label class="tool pick" title="Efeito sonoro no cursor"><svg class="ic"><use href="#i-audio"/></svg><span>Som</span><select id="sfxQuick" aria-label="Efeito sonoro no cursor"></select></label>
       </div>
-      <span class="muted small hide-sm">Duplo clique: novo clipe · M: marcador · Roda: zoom</span>
       <span class="spacer"></span>
-      <label class="small check"><input type="checkbox" id="snapChk" checked> Ímã</label>
-      <label class="small">Zoom <input type="range" id="tlZoom" min="0" max="100" value="0"></label>
+      <div class="seg small" id="playMode">
+        <button data-v="edit" class="on" title="O vídeo editado, na ordem final">Vídeo editado</button>
+        <button data-v="source" title="A gravação inteira, para achar e puxar outros momentos">Gravação inteira</button>
+      </div>
+      <button class="tool toggle on" id="snapBtn" title="Ímã: encaixa nas bordas, no cursor e nos marcadores (N)"><svg class="ic"><use href="#i-magnet"/></svg></button>
+      <button class="tool" id="btnFit" title="Mostrar o vídeo inteiro (Shift+Z)"><svg class="ic"><use href="#i-fit"/></svg></button>
+      <input type="range" id="tlZoom" min="0" max="100" value="0" title="Zoom da linha do tempo (ou a roda do mouse)" aria-label="Zoom da linha do tempo">
     </div>
-    <canvas id="seqbar" title="Sequência editada: clipes na ordem final, textos (roxo) e efeitos sonoros (laranja)"></canvas>
-    <canvas id="timeline"></canvas>
-    <input type="range" id="tlScroll" min="0" max="1000" value="0" class="tl-scroll">
+    <div class="tl-body" id="tlBody">
+      <canvas id="seqtl"></canvas>
+      <canvas id="timeline" class="hidden"></canvas>
+    </div>
+    <input type="range" id="tlScroll" min="0" max="1000" value="0" class="tl-scroll" aria-label="Rolar a linha do tempo">
   </div>
 </section>
 
-<div class="toast hidden" id="toast"></div>
-<script src="/static/app.js"></script>
+<div class="menu hidden" id="ctxMenu" role="menu"></div>
+<div class="modal hidden" id="modal" role="dialog" aria-modal="true"><div class="modal-card" id="modalCard"></div></div>
+<div class="toast hidden" id="toast" role="status"></div>
+<script src="/static/core.js"></script>
+<script src="/static/player.js"></script>
+<script src="/static/preview.js"></script>
+<script src="/static/timeline.js"></script>
+<script src="/static/tools.js"></script>
+<script src="/static/panels.js"></script>
+<script src="/static/commands.js"></script>
+<script src="/static/main.js"></script>
 </body>
 </html>

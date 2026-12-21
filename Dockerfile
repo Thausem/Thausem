@@ -6,8 +6,6 @@ FROM ubuntu:24.04
 ARG WITH_CAPTIONS=1
 # Baixa um modelo de fala já na imagem (ex.: base, small). Vazio = baixa no 1º uso.
 ARG PRELOAD_WHISPER=""
-# 1 = inclui o extra opcional de comandos com o Claude (desligado por padrão; THAUSEM_AI=on liga)
-ARG WITH_AI=0
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -22,11 +20,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt requirements-captions.txt requirements-ai.txt ./
+COPY requirements.txt requirements-captions.txt ./
 RUN python3 -m venv /opt/venv \
  && pip install --no-cache-dir -r requirements.txt \
  && if [ "$WITH_CAPTIONS" = "1" ]; then pip install --no-cache-dir -r requirements-captions.txt; fi \
- && if [ "$WITH_AI" = "1" ]; then pip install --no-cache-dir -r requirements-ai.txt; fi \
  && mkdir -p /opt/whisper \
  && if [ -n "$PRELOAD_WHISPER" ] && [ "$WITH_CAPTIONS" = "1" ]; then \
       python3 -c "from faster_whisper import WhisperModel; WhisperModel('$PRELOAD_WHISPER', device='cpu', compute_type='int8', download_root='/opt/whisper')"; \

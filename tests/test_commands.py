@@ -280,6 +280,12 @@ def test_ai_status_and_modes(monkeypatch, tmp_path):
         assert st["available"] and st["source"] == "env" and st["mode"] == "auto"
         assert not ai.wants(parse("mais contraste"))          # entendido por completo: na hora, sem Claude
         assert ai.wants(parse("deixa com um clima de final de campeonato"))
+        # frase livre em que o editor só reconheceu uma palavra, e exceções: também vão para o Claude
+        for t in ("faz parecer um documentário épico do meu comeback", "câmera lenta nos abates menos no último",
+                  "zoom nos abates mas sem câmera lenta"):
+            assert parse(t).ops and ai.wants(parse(t)), t
+        for t in ("tá escuro", "deixa as emendas mais suaves", "a música tá abafando a voz"):
+            assert not ai.wants(parse(t)), t
         assert ai.wants(parse("mais contraste e menos saturação e zoom nos abates e a música mais baixa"))
         ai.set_mode("always")
         assert ai.wants(parse("mais contraste")) and not ai.wants(parse("desfaz"))
@@ -557,3 +563,11 @@ def test_narration_survives_removing_effects():
     p["sfx_marks"] = [{"id": "a", "name": "pop", "t": 1, "volume": 1}, {"id": "b", "media": "voz", "voice": True, "t": 2, "volume": 1}]
     run(p, "tira os efeitos sonoros")
     assert [m["id"] for m in p["sfx_marks"]] == ["b"]
+
+
+def test_partly_understood_phrases_are_reported():
+    p = parse("faz parecer um documentário épico do meu comeback")
+    assert p.complete and "documentario" in p.loose and p.vague == ["faz parecer um documentário épico do meu comeback"]
+    assert parse("câmera lenta nos abates menos no último").nuance == ["menos no ultimo"]
+    vague = [e for e in README_EXAMPLES if parse(e if isinstance(e, str) else e[0]).vague]
+    assert vague == []            # os exemplos do README são seguidos por inteiro

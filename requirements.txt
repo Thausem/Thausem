@@ -3,3 +3,5 @@ fastapi>=0.110,<1
 uvicorn[standard]>=0.29,<1
 python-multipart>=0.0.9
 numpy>=1.26,<3
+# Comandos com o Claude (só é usado depois de conectar uma conta da Anthropic)
+anthropic>=1.0,<2
