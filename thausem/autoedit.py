@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -756,7 +756,15 @@ def make_ctx(a: Analysis, profile: Profile, kills: list[dict]) -> Ctx:
 
 def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | None = None,
               shorts_count: int = 3, markers: list[float] | None = None, teaser: bool | None = None,
-              effects: bool = True, tiktok60: bool = False, info: dict | None = None) -> dict:
+              effects: bool = True, tiktok60: bool = False, info: dict | None = None,
+              prefs: dict | None = None) -> dict:
+    """Pré-edição. `prefs` vem do pedido inicial (brief.py):
+        pace       multiplica o contexto em volta dos lances (0,6 = mais enxuto, 1,4 = mais respiro)
+        order      chrono | crescendo
+        min_kills  só lances com pelo menos N abates (teamfights, 3K, ACE...)
+        platforms  só estas plataformas nos cortes verticais
+    """
+    prefs = prefs or {}
     profile = get_profile(mode)
     fmt = profile.get_format(fmt_key)
     kills = kill_events(a, profile) if profile.regions else []
@@ -766,19 +774,43 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
     warnings: list[str] = []
     allow_retime = fmt.order == "crescendo"     # montagens: trechos entre lances acelerados
     use_teaser = fmt.teaser if teaser is None else teaser
+    if prefs.get("pace"):
+        fmt = replace(fmt, context=fmt.context * max(0.4, min(2.0, float(prefs["pace"]))))
+    if prefs.get("order") in ("chrono", "crescendo"):
+        fmt = replace(fmt, order=prefs["order"])
+    min_kills = int(prefs.get("min_kills") or 0) if kills else 0
+    limited = False         # o pedido ("só os 3K") limitou a duração
+
+    def only_big(seqs: list[Seq]) -> list[Seq]:
+        if not min_kills:
+            return seqs
+        big = [x for x in seqs if x.kills >= min_kills or x.forced]
+        return big or seqs
 
     pct = profile.peak_percentile
     events = collect_events(ctx, kills, pct, markers)
-    seqs = make_seqs(ctx, events, fmt, allow_retime)
+    seqs = only_big(make_seqs(ctx, events, fmt, allow_retime))
+    if min_kills:
+        if not any(x.kills >= min_kills for x in seqs):
+            warnings.append(f"Não achei lances com {min_kills} ou mais abates: usei os melhores lances.")
+            min_kills = 0
+        else:
+            room = seq_length(seqs) * 1.15
+            if room < target and target < a.duration - 0.5:
+                n_big = sum(x.kills >= min_kills for x in seqs)
+                warnings.append(f"Só há {n_big} lance(s) com {min_kills}+ abates: o vídeo ficou com "
+                                f"{int(room // 60)}:{int(room % 60):02d} em vez de completar com lances menores.")
+                target = max(5.0, room)
+                limited = True
 
     if target >= a.duration - 0.5:
         timeline = [make_clip(0, a.duration, label="Vídeo completo", score=1.0, kind="full")]
     else:
         while seq_length(seqs) < target * 1.15 and pct > 40:
             pct -= 10
-            more = make_seqs(ctx, collect_events(ctx, kills, pct, markers), fmt, allow_retime)
+            more = only_big(make_seqs(ctx, collect_events(ctx, kills, pct, markers), fmt, allow_retime))
             seqs = more if seq_length(more) > seq_length(seqs) else seqs
-        if seq_length(seqs) < target * 0.9:
+        if seq_length(seqs) < target * 0.9 and not limited:
             warnings.append("Poucos destaques para a duração pedida: completei com mais contexto em volta "
                             "dos lances. Considere uma duração menor.")
         use_teaser = use_teaser and target >= 60 and bool(seqs)
@@ -822,6 +854,9 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
 
     auto = auto_color(a)
     shorts = build_shorts(ctx, seqs, shorts_count, tiktok60)
+    if prefs.get("platforms"):
+        keep = set(prefs["platforms"]) | ({"tiktok60"} if tiktok60 and "tiktok" in prefs["platforms"] else set())
+        shorts = [x for x in shorts if x["platform"] in keep]
     curve_vals = [round(float(x), 3) for x in ctx.curve]
     result = {
         "mode": mode,

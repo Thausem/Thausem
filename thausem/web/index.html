@@ -58,6 +58,13 @@
       <input type="text" id="pathInput" placeholder="/caminho/para/gameplay.mp4">
     </details>
     <div class="mode-cards" id="modeCards"></div>
+    <div class="brief" id="briefBox">
+      <label for="briefInput"><b>O que você espera do vídeo?</b>
+        <span class="muted small">Opcional. Escreva como falaria com um editor; funciona sem internet.</span></label>
+      <textarea id="briefInput" rows="3" maxlength="1000" spellcheck="true"></textarea>
+      <div class="brief-chips" id="briefChips"></div>
+      <div class="brief-out hidden" id="briefOut" aria-live="polite"></div>
+    </div>
     <div class="fmt-cards" id="fmtCards"></div>
     <div class="row">
       <label>Duração do vídeo principal <input type="text" id="newTarget" value="10:00" title="mm:ss"></label>

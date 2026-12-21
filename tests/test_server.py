@@ -2,21 +2,15 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
-import tempfile
 import time
 
 import pytest
 
-# A configuração é lida na importação do servidor: define antes.
-_WS = tempfile.mkdtemp(prefix="thausem-test-")
-os.environ.update(THAUSEM_WORKSPACE=_WS, THAUSEM_PASSWORD="segredo", THAUSEM_WHISPER_MODEL="tiny",
-                  THAUSEM_RENDER_WORKERS="1")
+# A configuração do servidor (pasta de trabalho, senha) é definida no conftest.py.
+from fastapi.testclient import TestClient
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-from thausem import server  # noqa: E402
+from thausem import server
 
 
 @pytest.fixture(scope="module")

@@ -8,7 +8,12 @@
 O texto é dividido em partes (vírgula, "e", "depois", "também"); cada parte vira
 zero ou mais operações. Uma parte sem verbo herda o verbo da anterior
 ("aumenta o contraste e a saturação"). O que não for entendido volta em
-`unknown`, para o editor mostrar (ou para a IA tentar, se estiver ligada).
+`unknown`, com sugestões de frases parecidas (`suggest`).
+
+Também entende reclamações ("tá escuro", "a música tá abafando a voz", "o meio
+tá arrastado"), estilos ("cara de trailer", "mais dinâmico", "sem firula") e
+escrita informal: abreviações (vc, q, mt), letras repetidas ("maaais") e erros
+de digitação ("contrate" → contraste). Tudo roda no próprio computador.
 """
 
 from __future__ import annotations
@@ -296,6 +301,117 @@ def scope_of(s: str) -> tuple[str | None, str | None]:
 
 
 # ---------------------------------------------------------------------------
+# Escrita informal: abreviações, letras repetidas e erros de digitação
+# ---------------------------------------------------------------------------
+
+ABBREV = {
+    "vc": "voce", "vcs": "voces", "q": "que", "pq": "porque", "tb": "tambem", "tbm": "tambem", "mt": "muito",
+    "mto": "muito", "mta": "muita", "mts": "muitos", "td": "tudo", "tds": "todos", "dps": "depois", "msm": "mesmo",
+    "naum": "nao", "n": "nao", "nn": "nao", "eh": "e", "tah": "ta", "to": "estou", "vid": "video", "vids": "videos",
+    "leg": "legenda", "legs": "legendas", "transi": "transicao", "sat": "saturacao", "cam": "camera",
+    "c/": "com", "s/": "sem", "p/": "para", "pro": "para o", "pra": "para", "pras": "para as", "pros": "para os",
+    "musik": "musica", "efx": "efeitos", "fx": "efeitos", "sfx": "efeitos sonoros", "slowmotion": "camera lenta",
+    "slow-motion": "camera lenta", "slowmo": "camera lenta", "tt": "tiktok", "ig": "instagram", "yt": "youtube",
+}
+FILLER_RE = re.compile(r"\b(por favor|porfavor|porfa|pfv|pfvr|pf|pls|please|obrigad[oa]|valeu|vlw|tipo assim|"
+                       r"sei la|ne)\b")
+
+# Palavras que o editor conhece: alvo da correção de erros de digitação
+FIX_WORDS = """
+contraste saturacao brilho nitidez temperatura vibrancia exposicao cores imagem musica trilha microfone volume
+audio legenda legendas portugues ingles espanhol camera lenta abate abates kills corte cortes clipe clipes trecho
+trechos transicao transicoes flash dissolve dissolver escurecer escurece zoom congela congelar acelera acelerar
+velocidade texto textos titulo gancho efeito efeitos whoosh impacto enquadramento fundo desfocado facecam tiktok
+reels shorts instagram youtube principal vertical verticais comeco inicio final primeiros ultimos primeiras ultimas
+melhores momentos jogadas jogada minutos segundos duracao video videos exporta exportar resolucao qualidade logo
+encerramento montagem highlights resumo partida desfaz desfazer refaz aumenta aumentar diminui diminuir coloca
+colocar tira tirar deixa deixar remove remover apaga apagar adiciona adicionar corta cortar divide dividir mais
+menos muito pouco escuro escura claro clara quente frio fria baixo baixa alto alta arrastado arrastada parado
+parada lento corrido corrida rapido rapida devagar cansativo cansativa chato chata trailer epico epica
+cinematografico dinamico dinamica calmo calma profissional retro vintage sombrio sombria engracado engracada
+estourado estourada apagado apagada lavado lavada saturado saturada chiado ruido abafando abafada sincroniza
+batida ritmo inscreva preto branco metade dobro automatica original vibrante neutra suave compressor narracao
+emocionante frenetico minimalista caprichado enrolado enrolada monotono tedioso ficou estilo
+""".split()
+_FIX_SET = set(FIX_WORDS)
+
+
+def _module_words() -> tuple[set[str], tuple[str, ...]]:
+    """Palavras e radicais que aparecem nas regras (para não "corrigir" o que já é entendido)."""
+    import inspect
+    import sys
+    src = strip_accents(inspect.getsource(sys.modules[__name__]).lower())
+    src = re.sub(r'"""[\s\S]*?"""', " ", src)              # textos de explicação e a lista FIX_WORDS
+    src = re.sub(r"#[^\n]*", " ", src)                      # comentários (têm exemplos com erros)
+    src = re.sub(r"\bABBREV = \{[\s\S]*?\n\}", " ", src)    # as abreviações têm a forma errada também
+    stems = tuple(sorted({m for m in re.findall(r"([a-z]{4,})\\w\*", src)}, key=len, reverse=True))
+    return set(re.findall(r"[a-z]{2,}", src)), stems
+
+
+_KNOWN: tuple[set[str], tuple[str, ...]] | None = None
+
+
+def _dist(a: str, b: str, limit: int) -> int:
+    """Distância de edição (com troca de duas letras vizinhas), parando cedo acima de `limit`."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        if min(cur) > limit:
+            return limit + 1
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _fix_word(w: str) -> str | None:
+    global _KNOWN
+    if _KNOWN is None:
+        _KNOWN = _module_words()
+    words, stems = _KNOWN
+    if len(w) < 4 or not w.isalpha() or w in _FIX_SET or w in words or w.startswith(stems):
+        return None
+    limit = 1 if len(w) < 8 else 2
+    best, best_d, tie = None, limit + 1, False
+    for cand in FIX_WORDS:
+        if cand[0] != w[0]:
+            continue
+        d = _dist(w, cand, limit)
+        if d < best_d:
+            best, best_d, tie = cand, d, False
+        elif d == best_d and cand != best:
+            tie = True
+    return best if best and best_d <= limit and not tie else None
+
+
+def normalize(n: str) -> tuple[str, list[tuple[str, str]]]:
+    """Texto já sem acento → (texto arrumado, [(escrito, entendido)])."""
+    fixes: list[tuple[str, str]] = []
+    t = FILLER_RE.sub(" ", n)
+    t = re.sub(r"([aeiou])\1{2,}", r"\1", t)          # "maaais" -> "mais"
+    t = re.sub(r"([^aeiou\d\W])\1{2,}", r"\1\1", t)  # "issssso" -> "isso"
+
+    def word(m: re.Match) -> str:
+        w = m.group(0)
+        if w in ABBREV:
+            return ABBREV[w]
+        f = _fix_word(w)
+        if f:
+            fixes.append((w, f))
+            return f
+        return w
+    t = re.sub(r"[a-z]+(?:/|-[a-z]+)?", word, t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t, fixes
+
+
+# ---------------------------------------------------------------------------
 # Regras
 # ---------------------------------------------------------------------------
 
@@ -335,15 +451,22 @@ def _pct(s: str) -> float | None:
     return float(m.group(1)) if m else None
 
 
+FREE_TEXT_RE = re.compile(r"\b(?:escrit[oa]|escrevendo|dizendo|falando|com o texto|com a frase|texto|titulo|frase|"
+                          r"escreve|gancho)\s*(?:de|:|=)?\s+(.+)$")
+
+
 def _free_text(c: Clause) -> str | None:
     if c.quotes:
         return c.quotes[0]
-    m = re.search(r"\b(?:escrit[oa]|escrevendo|dizendo|falando|com o texto|com a frase|texto|titulo|frase|escreve|"
-                  r"gancho)\s*(?:de|:|=)?\s+(.+)$", c.n)
-    if not m:
-        return None
-    a = m.start(1)
-    txt = c.raw[a:].strip()
+    # procura no texto como foi escrito (mesmo tamanho), para manter maiúsculas e acentos
+    m = FREE_TEXT_RE.search(strip_accents("".join(ch.lower() if len(ch.lower()) == 1 else ch for ch in c.raw)))
+    if m:
+        txt = c.raw[m.start(1):].strip()
+    else:
+        m = FREE_TEXT_RE.search(c.n)
+        if not m:
+            return None
+        txt = c.n[m.start(1):].strip()
     # corta onde começa o "quando/onde" ("... no começo", "... por 3 segundos")
     cut = re.search(r"\s+(no|na|nos|nas|em|por|durante|aos|ao|ate|do|da)\s+(comeco|inicio|final|fim|cursor|abertura|"
                     r"\d|meio|melhor|abates?|kills?|todos|cada|cortes?|tiktok|reels|shorts|video)", strip_accents(txt.lower()))
@@ -351,6 +474,198 @@ def _free_text(c: Clause) -> str | None:
         txt = txt[:cut.start()]
     txt = txt.strip(" .,:;\"'“”")
     return txt or None
+
+
+# ---------------------------------------------------------------------------
+# Reclamações, ritmo e estilos ("tá escuro", "o meio tá arrastado", "cara de trailer")
+# ---------------------------------------------------------------------------
+
+# "tá", "ficou", "muito"... sem um pedido ("deixa", "mais") = a pessoa descreve um problema
+STATE = (r"\b(ta|tao|esta|estao|ficou|ficaram|fica|parece|achei|acho|meio|muito|demais|bem|bastante|tem|tava|"
+         r"estava|super|bem|sempre|um pouco|nao (?:da|consigo|deu|to conseguindo|estou conseguindo))\b")
+REQUEST = (r"\b(deixa\w*|deixe|coloc\w*|bota\w*|bote|aumenta\w*|diminu\w*|faz|faca|fazer|quero|queria|ponha|poe|"
+           r"mais|menos|reduz\w*|abaix\w*|sobe|suba|escurec\w*|clare\w*|esquent\w*|esfri\w*|torn[ae]\w*|mud[ae]\w*|"
+           r"aplic\w*|tira|tire|tirar|corta|corte|cortar|acelera\w*|adicion\w*|gera|gere|cria|crie)\b")
+AUDIO_SUBJ = r"\b(som|audio|volume|musica|trilha|voz|microfone|mic|narrac\w*|jogo|tiros?|game|efeitos? sonoros?)\b"
+IMG_SUBJ = r"\b(imagem|cor|cores|video|tela|visual|look|ficou|ta|esta|muito)\b"
+NOT_IMG = r"\b(logo|texto|titulo|legenda|gancho|fundo desfocado|fundo)\b"
+
+
+def _complaint(s: str) -> bool:
+    return has(STATE, s) and not has(REQUEST, s)
+
+
+def _v(s: str, base: float | None = None) -> float | None:
+    return intensity(s) or base
+
+
+def r_problem(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    complaint = _complaint(s)
+    # --- som ---
+    cant_hear = has(r"\bnao (?:da|consigo|deu|to conseguindo|estou conseguindo) (?:pra |para |de )?(?:ouvir|escutar|"
+                    r"entender)\b|\bquase nao (?:da|se) (?:pra |para )?(?:ouvir|escutar)\b", s)
+    if has(r"\bmusica\b", s) and has(r"\b(abafa\w*|cobr\w*|por cima|encobr\w*|atrapalh\w*|mais alta que|"
+                                     r"mais alto que|tampa\w*|engol\w*)\b", s):
+        return [{"op": "audio", "param": "music_volume", "action": "dec", "value": _v(s)},
+                {"op": "audio", "param": "ducking", "action": "inc", "value": _v(s)}]
+    if has(r"\b(voz|eu falando|minha fala|o que eu falo|narrac\w*|microfone|mic)\b", s) and (complaint or cant_hear):
+        if cant_hear or has(r"\b(baix[oa]|fraca|fraco|sumi\w*|abafad[oa]|longe|some)\b", s):
+            return [{"op": "audio", "param": "voice_volume", "action": "inc", "value": _v(s)},
+                    {"op": "audio", "param": "ducking", "action": "inc"}]
+        if has(r"\b(alt[oa]|gritando|estour\w*|distorc\w*|forte)\b", s):
+            return [{"op": "audio", "param": "voice_volume", "action": "dec", "value": _v(s)},
+                    {"op": "audio", "param": "compressor", "action": "inc"}]
+    if has(r"\b(musica|trilha)\b", s) and complaint:
+        if has(r"\b(alt[oa]|forte|estour\w*)\b", s):
+            return [{"op": "audio", "param": "music_volume", "action": "dec", "value": _v(s)}]
+        if has(r"\b(baix[oa]|fraca|fraco|sumi\w*|nao aparece)\b", s):
+            return [{"op": "audio", "param": "music_volume", "action": "inc", "value": _v(s)}]
+    if has(r"\b(som do jogo|audio do jogo|tiros?|jogo)\b", s) and complaint:
+        if has(r"\b(alt[oa]|forte|estour\w*)\b", s):
+            return [{"op": "audio", "param": "game_volume", "action": "dec", "value": _v(s)}]
+        if has(r"\b(baix[oa]|fraco|fraca)\b", s):
+            return [{"op": "audio", "param": "game_volume", "action": "inc", "value": _v(s)}]
+    if has(r"\b(som|audio|volume)\b", s) and (complaint or cant_hear):
+        if cant_hear or has(r"\b(baix[oa]|fraco|fraca|baixinho)\b", s):
+            return [{"op": "audio", "param": "loudness", "action": "inc", "value": _v(s)}]
+        if has(r"\b(estour\w*|distorc\w*|saturad[oa]|clipando|rasgad[oa]|chiando|picotad[oa])\b", s):
+            return [{"op": "audio", "param": "loudness", "action": "dec"},
+                    {"op": "audio", "param": "compressor", "action": "inc", "value": _v(s)}]
+        if has(r"\b(alt[oa]|forte)\b", s):
+            return [{"op": "audio", "param": "loudness", "action": "dec", "value": _v(s)}]
+    if has(r"\b(eco|zumbido|barulho de fundo|barulho|chiad\w*|ruid\w*)\b", s) and (complaint or has(r"\btem\b", s)):
+        return [{"op": "audio", "param": "voice_enhance", "action": "inc", "value": _v(s)}]
+    if has(AUDIO_SUBJ, s):
+        return None
+    # --- legendas ---
+    if has(r"\blegendas?\b", s) and complaint:
+        if has(r"\b(atrasad\w*|adiantad\w*|fora de sincronia|dessincroniz\w*|fora do tempo|errad\w*|trocad\w*)\b", s) \
+                and not has(r"\b(palavra|escrit\w*|ortografi\w*)\b", s):
+            return [{"op": "captions", "action": "on"}]
+        return [{"op": "_hint", "text": "Para corrigir uma palavra da legenda, abra a aba Legendas e clique no texto."}]
+    # --- final e começo ---
+    if has(r"\b(final|fim|termin\w*|acaba\w*)\b", s) and has(r"\b(sec[oa]|abrupt[oa]|do nada|brusc[oa]|de repente|"
+                                                            r"sem aviso|cortad[oa])\b", s):
+        return [{"op": "end_fade"}]
+    if has(r"\bdemora\w* (?:muito )?(?:pra|para|a) (?:comecar|engrenar|ter acao|acontecer|esquentar)\b", s) or \
+            (has(r"\b(comeco|inicio|abertura)\b", s) and complaint and
+             has(r"\b(fraco|fraca|sem graca|chat[oa]|devagar|lent[oa]|demor\w*|parad[oa]|arrastad[oa]|morn[oa])\b", s)):
+        return [{"op": "tighten", "param": "start", "action": "inc", "value": 2.0}]
+    # --- abates ---
+    if has(r"\bnao (?:da|consigo|deu) (?:pra |para |de )?(?:ver|perceber|entender|acompanhar)\b", s) or \
+            (has(rf"\b{KILL_W}\b", s) and has(r"\b(passa\w* (?:muito )?rapid\w*|rapid[oa] demais|muito rapid[oa])\b", s)):
+        return [{"op": "slowmo", "where": "kills"}]
+    # --- duração ---
+    if complaint and not has(NOT_IMG, s):
+        if has(r"\b(long[oa]|comprid[oa]|grande|extens[oa]|demorad[oa])\b", s) and \
+                not has(r"\b(clipe|trecho|parte)\b", s):
+            return [{"op": "duration", "action": "dec", "value": 1.5 if intensity(s) == 2.0 else None, **_scope_base(s)}]
+        if has(r"\b(curt[oa]|pequen[oa])\b", s) and not has(r"\b(clipe|trecho|parte)\b", s):
+            return [{"op": "duration", "action": "inc", "value": 1.5 if intensity(s) == 2.0 else None, **_scope_base(s)}]
+    # --- imagem ---
+    if not complaint or has(NOT_IMG, s):
+        return None
+    if has(r"\bescur[oa]s?\b|\bsem luz\b|\bapagad[oa] demais\b", s):
+        return [{"op": "color", "param": "brightness", "action": "inc", "value": _v(s)},
+                {"op": "color", "param": "gamma", "action": "inc", "value": _v(s)}]
+    if has(r"\b(estourad[oa]|queimad[oa]|clar[oa] demais|muito clar[oa]|claro|clara|superexpost\w*)\b", s):
+        return [{"op": "color", "param": "brightness", "action": "dec", "value": _v(s)},
+                {"op": "color", "param": "gamma", "action": "dec"}]
+    if has(r"\b(lavad[oa]|apagad[oa]|desbotad[oa]|sem cor|sem vida|palid[oa]|cinzent[oa]|sem contraste|opac[oa]|"
+           r"sem graca)\b", s):
+        return [{"op": "color", "param": "contrast", "action": "inc", "value": _v(s)},
+                {"op": "color", "param": "saturation", "action": "inc", "value": _v(s)}]
+    if has(r"\b(saturad[oa]|colorid[oa]|exagerad[oa]|neon|berrante)\b", s):
+        return [{"op": "color", "param": "saturation", "action": "dec", "value": _v(s)}]
+    if has(r"\b(amarelad[oa]|alaranjad[oa]|quente)\b", s):
+        return [{"op": "color", "param": "temperature", "action": "dec", "value": _v(s)}]
+    if has(r"\b(azulad[oa]|fri[oa])\b", s):
+        return [{"op": "color", "param": "temperature", "action": "inc", "value": _v(s)}]
+    if has(r"\b(pixelad\w*|quadriculad\w*|granulad\w*|baixa qualidade|qualidade ruim|ruim de ver)\b", s):
+        return [{"op": "export_settings", "param": "quality", "text": "maxima"},
+                {"op": "color", "param": "sharpen", "action": "inc"}]
+    if has(r"\b(embacad[oa]|borrad[oa]|sem nitidez|sem definicao|desfocad[oa]|mole|fora de foco)\b", s):
+        return [{"op": "color", "param": "sharpen", "action": "inc", "value": _v(s)}]
+    return None
+
+
+def _scope_base(s: str) -> dict:
+    scope, plat = scope_of(s)
+    return {**({"scope": scope} if scope else {}), **({"platform": plat} if plat else {})}
+
+
+SLOW_W = (r"\b(arrastad[oa]|parad[oa]|lent[oa]|devagar|chat[oa]|cansativ[oa]|monoton[oa]|enrolad[oa]|enrola\w*|"
+          r"sem ritmo|sem acao|macante|tedios[oa]|morn[oa]|vazi[oa]|sem nada|tempo morto|nada acontece|"
+          r"nao acontece nada|sonolent[oa]|demorad[oa]|devagar demais|lerd[oa])\b")
+FAST_W = (r"\b(corrid[oa]|rapid[oa] demais|muito rapid[oa]|acelerad[oa] demais|frenetic[oa] demais|nao da tempo|"
+          r"picotad[oa]|cortad[oa] demais|muito cortad[oa]|atropelad[oa]|sem respiro|sem respirar)\b")
+
+
+def _region_of(s: str) -> str:
+    if has(r"\b(meio|metade do video|parte do meio|centro)\b", s):
+        return "middle"
+    if has(r"\b(comeco|inicio|abertura|primeira parte)\b", s):
+        return "start"
+    if has(r"\b(final|fim|ultima parte|encerramento)\b", s):
+        return "end"
+    return "all"
+
+
+def r_pace(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if has(r"\b(camera lenta|camara lenta|slow|lent[oa] nos|mais lent[oa]|velocidade)\b", s):
+        return None
+    # "tira as partes paradas", "corta o tempo morto", "tira o que é chato"
+    if has(r"\b(tira\w*|corta\w*|remov\w*|apaga\w*|elimin\w*|enxug\w*|limpa\w*)\b", s) and \
+            has(r"\b(partes? (?:parad|chat|lent|arrastad|mort|vazi|sem acao)\w*|tempo morto|enrolac\w*|enrolacao|"
+                r"momentos? (?:parad|mort|vazi)\w*|o que (?:e|for|ta) (?:chato|parado)|gordura|encheca\w* de linguica|"
+                r"silencio\w*|partes? sem nada)\b", s):
+        return [{"op": "tighten", "param": _region_of(s), "action": "inc", "value": 2.0 if has(r"\btod[oa]s?\b", s) else
+                 _v(s), **_scope_base(s)}]
+    if has(r"\b(acelera\w*|aperta\w*|enxug\w*|da (?:um )?ritmo|mais ritmo|ritmo melhor|melhora o ritmo|"
+           r"mais enxut[oa])\b", s) and has(r"\b(ritmo|meio|comeco|final|inicio|video|edicao|partes?|isso)\b", s) and \
+            not c.times and not has(r"\b\d+(?:\.\d+)?\s*x\b", s):
+        return [{"op": "tighten", "param": _region_of(s), "action": "inc", "value": _v(s), **_scope_base(s)}]
+    if not _complaint(s) and not has(r"\b(muito|demais|meio|ficou|ta|esta)\b", s):
+        return None
+    if has(FAST_W, s):
+        return [{"op": "tighten", "param": _region_of(s), "action": "dec", "value": _v(s), **_scope_base(s)}]
+    if has(SLOW_W, s) and not has(REQUEST, s):
+        return [{"op": "tighten", "param": _region_of(s), "action": "inc", "value": _v(s), **_scope_base(s)}]
+    return None
+
+
+STYLE_WORDS = [
+    ("trailer", r"\b(trailer|epic[oa]s?|cinematografic[oa]|de filme|filme de acao|hollywood)\b"),
+    ("viral", r"\b(viraliz\w*|viral|pro algoritmo|para o algoritmo|algoritmo|bombar|estourar|engajamento|engajar)\b"),
+    ("dynamic", r"\b(dinamic[oa]|frenetic[oa]|hype|agitad[oa]|eletric[oa]|energia|energetic[oa]|emocionante|"
+                r"intens[oa]|ritmo (?:mais )?rapido|mais agil|mais ritmo|empolgante|animad[oa])\b"),
+    ("calm", r"\b(calm[oa]|minimalista|simples|clean|sem firula|sem frescura|sem efeitos?|sem enfeites?|"
+             r"sobri[oa]|discret[oa]|limp[oa]|tranquil[oa]|sem exagero|cru|crua)\b"),
+    ("pro", r"\b(profissional|caprichad[oa]|bem feito|pronto (?:pra|para) postar|nivel youtuber|de youtuber|"
+            r"polid[oa]|redondo|bem acabado|qualidade de canal grande|bonit\w*|lind[oa]|top|daora|massa|"
+            r"melhora\w* o video|deixa o video melhor|caprich\w*)\b"),
+    ("retro", r"\b(retro|vintage|antig[oa]|nostalgic[oa]|anos (?:80|90)|vhs)\b"),
+    ("dark", r"\b(dark|sombri[oa]|sinistr[oa]|tens[oa]|noir|terror|macabr[oa])\b"),
+    ("funny", r"\b(engracad[oa]|meme|zoeira|zueira|comedia|comic[oa]|zuera|zoado|divertid[oa])\b"),
+]
+
+
+def r_style(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if has(r"\b(cor|cores|imagem|som|audio|musica|voz|legenda|texto|titulo|fonte|logo|gancho|transic\w*)\b", s):
+        return None
+    if has(r"\bsem efeitos? sonoros?\b", s):
+        return None
+    for key, pat in STYLE_WORDS:
+        if has(pat, s):
+            if key == "calm" and has(r"\b(som|audio|voz)\b", s):
+                return None
+            if action_of(s) == "off" and key not in ("calm",) and not has(r"\bsem (firula|frescura|efeit|enfeit|exagero)", s):
+                return None
+            return [{"op": "style", "param": key, **_scope_base(s)}]
+    return None
 
 
 def r_undo(c: Clause, ctx: dict) -> list[dict] | None:
@@ -748,7 +1063,9 @@ def r_color(c: Clause, ctx: dict) -> list[dict] | None:
             if has(r"\b(clar[oa]|ilumin\w*)\b", s) and act not in ("dec",):
                 act = "inc" if act != "off" else "off"
             if has(r"\b(escur[oa])\b", s):
-                act = "dec" if act != "off" else "inc"
+                act = "inc" if act == "off" or has(r"\bmenos escur", s) else "dec"
+            elif has(r"\bmenos clar[oa]\b", s):
+                act = "dec"
         if param == "temperature":
             if has(r"\b(quente|amarelad[oa]|alaranjad[oa])\b", s):
                 act = "dec" if has(r"\b(menos)\b", s) else "inc"
@@ -982,7 +1299,7 @@ def r_duration(c: Clause, ctx: dict) -> list[dict] | None:
            r"mais rapid[oa] de ver|mais dinamic[oa]|ritmo mais rapido|mais agil|mais enxut[oa])\b", s) and not c.times:
         return [{"op": "duration", "action": "dec", "value": intensity(s), **base}]
     if has(r"\b(mais long[oa]|alonga\w*|estica\w*|maior|aumenta\w* o (?:video|tempo|tamanho))\b", s) and not c.times \
-            and has(r"\b(video|tempo|tamanho|duracao|ele|corte|deixa)\b", s):
+            and (has(r"\b(video|tempo|tamanho|duracao|ele|corte|deixa)\b", s) or len(s.split()) <= 3):
         return [{"op": "duration", "action": "inc", "value": intensity(s), **base}]
     if has(r"\bmetade\b", s) and has(r"\b(tamanho|duracao|tempo|video)\b", s):
         return [{"op": "duration", "action": "dec", "value": 3.1, **base}]     # 0,8^3,1 ≈ 0,5
@@ -1002,7 +1319,7 @@ def r_duration(c: Clause, ctx: dict) -> list[dict] | None:
     return [{"op": "duration", "action": "set", "value": secs, **base}]
 
 
-RULES = [r_undo, r_captions, r_mode, r_logo, r_layout, r_hook, r_text, r_sfx, r_transition, r_freeze, r_slowmo,
+RULES = [r_undo, r_problem, r_pace, r_style, r_captions, r_mode, r_logo, r_layout, r_hook, r_text, r_sfx, r_transition, r_freeze, r_slowmo,
          r_zoom, r_clip_audio, r_cut, r_split, r_speed, r_audio, r_color, r_export, r_shorts, r_duration]
 
 
@@ -1016,14 +1333,19 @@ class Parsed:
     unknown: list[str]
     parts: int
     hints: list[str] = field(default_factory=list)
+    fixes: list[tuple[str, str]] = field(default_factory=list)     # (escrito, entendido como)
+    sources: list[str] = field(default_factory=list)                # trecho escrito de cada operação
 
     @property
     def complete(self) -> bool:
         return bool(self.ops) and not self.unknown and not self.hints
 
 
-def parse(text: str, ctx: dict | None = None) -> Parsed:
-    ctx = ctx or {}
+def parse(text: str, ctx: dict | None = None, extra_rules: list | None = None) -> Parsed:
+    """`extra_rules` são tentadas antes das regras comuns (o pedido inicial usa isso)."""
+    ctx = dict(ctx) if isinstance(ctx, dict) else {}
+    if extra_rules:
+        ctx["_extra_rules"] = list(extra_rules)
     raw = (text or "").strip()[:2000]
     low = "".join(ch.lower() if len(ch.lower()) == 1 else ch for ch in raw)    # mesmo tamanho do original
     quotes: list[tuple[int, int, str]] = []
@@ -1047,11 +1369,17 @@ def parse(text: str, ctx: dict | None = None) -> Parsed:
     hints: list[str] = []
     last_verb = ""
     last_scope: dict = {}
+    fixes: list[tuple[str, str]] = []
+    sources: list[str] = []
     for a, b in parts:
-        seg_n = n_m[a:b].strip()
+        seg_n, seg_fixes = normalize(n_m[a:b].strip())
         seg_raw = raw[a:b].strip()
+        if not seg_n.strip(" _"):
+            continue
         qs = [q for qa, qb, q in quotes if qa >= a and qb <= b]
         res = _parse_clause(seg_n, seg_raw, qs, ctx)
+        if res is not None:
+            fixes += [f for f in seg_fixes if f not in fixes]
         if res is None and last_verb and not re.search(VERB, seg_n):
             res = _parse_clause(f"{last_verb} {seg_n}", seg_raw, qs, ctx)
         m = re.search(VERB, seg_n)
@@ -1064,17 +1392,20 @@ def parse(text: str, ctx: dict | None = None) -> Parsed:
         res = [o for o in res if o.get("op") != "_hint"]
         # "no tiktok, fundo desfocado e legenda": as partes seguintes valem para o mesmo vídeo
         sc = scope_of(seg_n)
-        if sc[0]:
+        if res and all(o["op"] == "_brief" for o in res):
+            pass                                   # "sem cortes verticais" no pedido não vale para o resto
+        elif sc[0]:
             last_scope = {"scope": sc[0], **({"platform": sc[1]} if sc[1] else {})}
         elif last_scope:
             for o in res:
                 if not o.get("scope") and not o.get("platform") and o["op"] not in GLOBAL_OPS:
                     o.update(last_scope)
         ops += res
+        sources += [seg_raw] * len(res)
     # dois pedidos de modo no mesmo comando: vale o último
     modes = [i for i, o in enumerate(ops) if o["op"] == "mode"]
-    ops = [o for i, o in enumerate(ops) if o["op"] != "mode" or i == modes[-1]]
-    return Parsed(ops, unknown, len(parts), hints)
+    keep = [i for i, o in enumerate(ops) if o["op"] != "mode" or i == modes[-1]]
+    return Parsed([ops[i] for i in keep], unknown, len(parts), hints, fixes, [sources[i] for i in keep])
 
 
 GLOBAL_OPS = {"undo", "redo", "mode", "color", "color_preset", "audio", "export_settings", "end_screen", "end_fade",
@@ -1083,8 +1414,65 @@ GLOBAL_OPS = {"undo", "redo", "mode", "color", "color_preset", "audio", "export_
 
 def _parse_clause(n: str, raw: str, quotes: list[str], ctx: dict) -> list[dict] | None:
     c = Clause(n, raw, quotes, find_times(n))
-    for rule in RULES:
+    for rule in ctx.get("_extra_rules", []) + RULES:
         res = rule(c, ctx)
         if res:
             return [o for o in res if o]
     return None
+
+
+# ---------------------------------------------------------------------------
+# Sugestões ("você quis dizer...") quando algo não foi entendido
+# ---------------------------------------------------------------------------
+
+EXAMPLES = [
+    "mais contraste", "deixa mais claro", "tá escuro", "cor vibrante", "cara de cinema", "preto e branco",
+    "menos saturação", "mais quente", "mais nitidez", "correção automática de cor",
+    "música mais baixa", "a música tá abafando a voz", "aumenta a voz", "melhora a voz", "o som tá baixo",
+    "tira a música", "sincroniza com a batida", "som mais limpo",
+    "deixa com 8 minutos", "mais curto", "mais longo", "o meio tá arrastado", "tira as partes paradas",
+    "tá muito corrido", "demora pra começar",
+    "câmera lenta nos abates", "zoom nos abates", "congela o melhor lance", "acelera esse trecho 1.5x",
+    "tira a câmera lenta", "flash entre os cortes", "dissolve no começo", "corte seco em tudo", "escurece o final",
+    'coloca o texto "QUE JOGADA" no começo', "gancho: ACE NO ÚLTIMO ROUND", "inscreva-se no final", "tira os textos",
+    "whoosh nos cortes", "impacto nos abates", "tira os efeitos sonoros",
+    "legenda em português", "tira a legenda", "grava a legenda no vídeo",
+    "fundo desfocado", "facecam em cima no TikTok", "deixa o reels com 25 segundos",
+    "refaz os cortes com 4 por plataforma",
+    "estilo trailer", "deixa mais dinâmico", "sem firula", "deixa profissional", "pra viralizar", "estilo retrô",
+    "tira os primeiros 10 segundos", "corta de 1:20 até 1:35", "apaga esse clipe", "divide aqui",
+    "logo no canto superior direito", "exporta em 1080p 60 fps", "exporta tudo", "desfaz", "modo LoL",
+]
+_STOP = set("""a o as os um uma uns umas de do da dos das no na nos nas em e que com sem para por pelo pela ao aos
+me mim eu voce isso esse essa este esta aqui ali ai ta tao esta estao ficou muito pouco bem meio mais menos deixa
+deixe faz faca quero coloca tira poe bota pode poderia queria gostaria tudo todo toda todos todas so video
+videos coisa negocio legal""".split())
+
+
+def _keys(text: str) -> set[str]:
+    n, _ = normalize(strip_accents(text.lower()))
+    return {w[:5] for w in re.findall(r"[a-z0-9]+", n) if w not in _STOP and len(w) >= 2}
+
+
+_EX_KEYS: list[tuple[str, set[str]]] | None = None
+
+
+def suggest(text: str, k: int = 3) -> list[str]:
+    """Frases de exemplo parecidas com o que foi escrito (palavras em comum)."""
+    global _EX_KEYS
+    if _EX_KEYS is None:
+        _EX_KEYS = [(e, _keys(e)) for e in EXAMPLES]
+    mine = _keys(text)
+    scored = []
+    for i, (e, ks) in enumerate(_EX_KEYS):
+        common = len(mine & ks)
+        if common:
+            scored.append((-common / (len(ks) ** 0.5), i, e))
+    scored.sort()
+    out = [e for _s, _i, e in scored[:k]]
+    for e in ("mais contraste", "o meio tá arrastado", "câmera lenta nos abates", "legenda em português"):
+        if len(out) >= k:
+            break
+        if e not in out:
+            out.append(e)
+    return out

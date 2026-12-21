@@ -107,7 +107,7 @@ const S = {
 const EDIT_KEYS = ["timeline", "shorts", "color", "audio", "export", "markers", "subtitles", "subtitles_edited", "texts",
   "sfx_marks", "logo"];
 const DERIVED_KEYS = ["mode", "mode_label", "format", "format_label", "target_duration", "options", "curve",
-  "events", "kills", "dead", "warnings", "color_auto", "color_look"];
+  "events", "kills", "dead", "warnings", "color_auto", "color_look", "brief_result", "captions_auto"];
 const PLATFORM_ORDER = ["tiktok", "reels", "shorts", "tiktok60"];
 
 const P = () => S.project;
@@ -293,7 +293,7 @@ async function boot() {
     }
     $("#serverInfo").textContent = `Thausem ${info.version} · ${info.ffmpeg} · vídeo: ${info.encoder} · ` +
       `legendas automáticas: ${info.captions ? `sim (${info.whisper_model})` : "não instaladas"} · ` +
-      `comandos: ${info.ai && info.ai.available ? "entendedor local + IA (Claude)" : "entendedor local"} · envio até ${info.max_upload_gb} GB`;
+      `comandos: ${info.ai && info.ai.available ? "entendedor local + IA opcional (Claude)" : "entendedor local (sem internet)"} · envio até ${info.max_upload_gb} GB`;
     renderHomeCards();
     route();
   } catch (e) {
@@ -354,6 +354,128 @@ function renderHomeCards() {
     `<p class="hint" style="grid-column:1/-1;margin:0">Cortes verticais deste modo: ` +
     ["tiktok", "reels", "shorts"].filter(k => rules[k]).map(k => `${esc(platLabel(k))} ${rules[k].min}–${rules[k].max} s`).join(" · ") +
     `. O compilado de 1 min+ é para o programa de recompensas do TikTok.</p>`;
+  renderBriefChips();
+}
+
+/* ------------------------------------------------ pedido inicial (brief) */
+const BRIEF_EX = {
+  free: ["vídeo de 5 minutos com os melhores momentos", "tira as partes paradas", "começa com o melhor momento",
+    "legenda em português", "3 cortes por plataforma", "sem firula"],
+  lol: ["vídeo de 8 minutos só com as teamfights", "guarda o melhor pro final", "legenda em português",
+    "2 cortes por plataforma", "estilo trailer", "câmera lenta nos abates"],
+  cs2: ["frag movie de 2 minutos", "só os aces e 4Ks", "câmera lenta nos abates", "flash entre os cortes",
+    "3 cortes de 30 segundos", "só para TikTok e Reels"],
+};
+const BRIEF_PH = {
+  free: "Ex.: vídeo de 5 minutos com os melhores momentos, tira as partes paradas e legenda em português",
+  lol: "Ex.: vídeo de 8 minutos só com as teamfights, guarda o melhor pro final, legenda em português e 2 cortes por plataforma",
+  cs2: "Ex.: frag movie de 2 minutos só com os aces e 4Ks, câmera lenta nos abates e flash entre os cortes",
+};
+function renderBriefChips() {
+  const el = $("#briefChips");
+  if (!el) return;
+  const m = S.newMode in BRIEF_EX ? S.newMode : "free";
+  $("#briefInput").placeholder = BRIEF_PH[m];
+  el.innerHTML = BRIEF_EX[m].map(t => `<button type="button" data-brief="${esc(t)}">+ ${esc(t)}</button>`).join("");
+}
+function briefHtml(r, { suggest = true } = {}) {
+  const parts = [];
+  if ((r.understood || []).length) parts.push(`<ul class="ok">${r.understood.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`);
+  for (const x of r.done || []) parts.push(`<div>${esc(x)}</div>`);
+  for (const x of r.failed || []) parts.push(`<div class="fail">${esc(x)}</div>`);
+  for (const x of r.notes || []) parts.push(`<div class="note">ⓘ ${esc(x)}</div>`);
+  for (const x of r.hints || []) parts.push(`<div class="note">ⓘ ${esc(x)}</div>`);
+  if ((r.fixes || []).length) parts.push(`<div class="muted small">Entendi ${r.fixes.map(([a, b]) => `“${esc(a)}” como “${esc(b)}”`).join(", ")}.</div>`);
+  if ((r.unknown || []).length) {
+    let h = `<div class="fail">Não entendi: ${r.unknown.map(x => `“${esc(x)}”`).join(", ")}.</div>`;
+    if (suggest && (r.suggestions || []).length) {
+      h += `<div class="cmd-sugg">Você quis dizer: ${r.suggestions.map(t => `<button type="button" data-brief="${esc(t)}">${esc(t)}</button>`).join("")}</div>`;
+    }
+    parts.push(h);
+  }
+  return parts.join("");
+}
+/* O que o pedido muda no formulário aparece nos próprios campos (com destaque);
+ * se a pessoa apagar essa parte do texto, o campo volta ao que era. */
+const BRIEF_FIELDS = {
+  duration: ["#newTarget", () => $("#newTarget").value, v => { $("#newTarget").value = typeof v === "number" ? fmt(v, 0) : v; }],
+  shorts_count: ["#newShorts", () => $("#newShorts").value, v => { $("#newShorts").value = v; }],
+  tiktok60: ["#newTiktok60", () => $("#newTiktok60").checked, v => { $("#newTiktok60").checked = !!v; }],
+  captions_auto: ["#newCaps", () => $("#newCaps").checked, v => { if (!$("#newCaps").disabled) $("#newCaps").checked = !!v; }],
+};
+function applyBriefToForm(o) {
+  S.briefPrev = S.briefPrev || {};
+  let cards = false;
+  if (o.mode && o.mode !== S.newMode && S.modes[o.mode]) { S.newMode = o.mode; S.newFmt = null; cards = true; }
+  if (o.format && o.format !== S.newFmt && S.modes[S.newMode] && S.modes[S.newMode].formats.some(f => f.key === o.format)) {
+    S.newFmt = o.format; cards = true;
+  }
+  if (cards) {
+    const keep = $("#newTarget").value;
+    renderHomeCards();
+    $("#newTarget").value = keep;
+  }
+  for (const [k, [sel, get, set]] of Object.entries(BRIEF_FIELDS)) {
+    const el = $(sel);
+    const box = el.closest("label") || el;
+    if (k in o) {
+      if (!(k in S.briefPrev)) S.briefPrev[k] = get();
+      set(o[k]);
+      box.classList.add("from-brief");
+    } else if (k in S.briefPrev) {
+      set(S.briefPrev[k]);
+      delete S.briefPrev[k];
+      box.classList.remove("from-brief");
+    }
+  }
+}
+function briefFormBody(text) {
+  const o = newOptions();
+  return { ...o, text, duration: o.duration };
+}
+function scheduleBrief() {
+  clearTimeout(S.briefTimer);
+  S.briefTimer = setTimeout(previewBrief, 350);
+}
+async function previewBrief() {
+  const text = $("#briefInput").value.trim();
+  const out = $("#briefOut");
+  if (!text) {
+    out.classList.add("hidden");
+    out.innerHTML = "";
+    applyBriefToForm({});
+    return;
+  }
+  const seq = (S.briefSeq || 0) + 1;
+  S.briefSeq = seq;
+  let r;
+  try { r = await api("POST", "/api/brief", briefFormBody(text)); } catch (e) { if (seq === S.briefSeq) { out.classList.remove("hidden"); out.innerHTML = `<div class="fail">${esc(e.message)}</div>`; } return; }
+  if (seq !== S.briefSeq) return;
+  applyBriefToForm(r.options || {});
+  const html = briefHtml(r);
+  out.innerHTML = html ? `<div class="muted small">O editor vai seguir:</div>${html}` :
+    `<div class="muted">Nada para mudar ainda. Tente um dos exemplos acima.</div>`;
+  out.classList.remove("hidden");
+}
+function addBriefText(t) {
+  const el = $("#briefInput");
+  const cur = el.value.trim().replace(/[,;.]+$/, "");
+  el.value = cur ? `${cur}, ${t}` : t;
+  el.focus();
+  previewBrief();
+}
+function showBriefResult(p) {
+  const r = p.brief_result;
+  if (!r || !r.text) return;
+  S.briefShown = S.briefShown || {};
+  const key = `${p.id}:${r.at}`;
+  if (S.briefShown[key]) return;
+  S.briefShown[key] = true;
+  const el = $("#cmdReply");
+  el.className = `cmd-reply ${(r.failed || []).length || (r.unknown || []).length ? "info" : ""}`;
+  el.innerHTML = `<button class="x" type="button" data-cmdclose title="Fechar">✕</button>` +
+    `<div><b>Seu pedido:</b> “${esc(r.text)}”</div>${briefHtml(r, { suggest: false })}` +
+    `<div class="meta">Tudo continua editável · Ctrl+Z desfaz · mude o pedido na aba Cortes</div>`;
 }
 
 async function loadRecent() {
@@ -382,11 +504,16 @@ function newOptions() {
     mode: S.newMode, format: S.newFmt, duration: d > 0 ? d : null,
     shorts_count: clamp(parseInt($("#newShorts").value, 10) || 0, 0, 8), tiktok60: $("#newTiktok60").checked,
     captions_auto: !!(S.info && S.info.captions) && $("#newCaps").checked, captions_language: "pt",
+    brief: ($("#briefInput") ? $("#briefInput").value : "").trim().slice(0, 1000), brief_applied: true,
   };
 }
 const nameFromFile = n => n.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Projeto";
 
 async function createProject() {
+  if ($("#briefInput").value.trim()) {       // o formulário precisa mostrar o pedido antes de enviar
+    clearTimeout(S.briefTimer);
+    await previewBrief();
+  }
   const opts = newOptions();
   if (!S.file) {
     const path = $("#pathInput").value.trim();
@@ -570,6 +697,7 @@ function enterEditor() {
   S.selText = S.selSfx = S.pickZoom = null;
   hideCmdReply();
   renderCmdChips();
+  showBriefResult(p);
   S.xf = null;
   loadLogo();
   setupTopControls();
@@ -634,7 +762,7 @@ function shortsPref() {
   return { count: o.shorts_count ?? 3, tiktok60: !!o.tiktok60 };
 }
 
-async function rerunAuto(partsOnlyShorts = false) {
+async function rerunAuto(partsOnlyShorts = false, withBrief = null) {
   const p = P();
   if (!p || p.status !== "ready") return;
   let body;
@@ -647,9 +775,14 @@ async function rerunAuto(partsOnlyShorts = false) {
     const d = parseTime($("#targetInput").value);
     if (!(d > 0)) return toast("Duração inválida: use minutos:segundos (ex.: 10:00).", true);
     const fmtLabel = $("#fmtSel").selectedOptions[0] ? $("#fmtSel").selectedOptions[0].textContent : "";
-    if (!confirm(`Refazer a pré-edição (${modeInfo(S.topMode).label} · ${fmtLabel} · ${fmt(d, 0)})?\n\n` +
+    const stored = ((p.options || {}).brief || "").trim();
+    const what = withBrief !== null ? (withBrief.trim() ? `seguindo o pedido “${withBrief.trim()}”` : "sem pedido")
+      : `${modeInfo(S.topMode).label} · ${fmtLabel} · ${fmt(d, 0)}${stored ? " · seguindo o seu pedido" : ""}`;
+    if (!confirm(`Refazer a pré-edição (${what})?\n\n` +
       "Os cortes atuais serão substituídos. Dá para voltar com Ctrl+Z. Os marcadores (M) entram na nova edição.")) return;
-    body = { mode: S.topMode, format: $("#fmtSel").value, duration: d, shorts_count: pref.count, tiktok60: pref.tiktok60 };
+    body = { mode: S.topMode, format: $("#fmtSel").value, duration: d, shorts_count: pref.count, tiktok60: pref.tiktok60,
+      captions_auto: !!(p.captions_auto || {}).enabled, captions_language: (p.captions_auto || {}).language || "pt" };
+    if (withBrief !== null) body.brief = withBrief.trim().slice(0, 1000);
   }
   await flushSave();
   const before = snapshot();
@@ -665,12 +798,18 @@ async function rerunAuto(partsOnlyShorts = false) {
       if (S.seq !== "main" && !curShort()) selectSeq("main", false);
     } else {
       for (const k of [...EDIT_KEYS, ...DERIVED_KEYS, "edit_version"]) if (k in q) p[k] = q[k];
+      if (!q.brief_result) delete p.brief_result;
+      p.subtitles_edited = !!q.subtitles_edited;
+      for (const s2 of p.shorts || []) s2.captions_edited = !!s2.captions_edited;
+      S.briefDraft = null;
       S.derived = null;
       S.seq = "main"; S.sel = null;
       setupTopControls();
       updateColorFilter();
       updateSeqBadge();
       resizeScreen();
+      showBriefResult(p);
+      for (const j of q.jobs || []) watchJob(j);
     }
     S.publish = null;
     hideBusy();
@@ -2617,7 +2756,17 @@ function renderClips() {
   }).join("");
   const markers = (p.markers || []).map((m, i) =>
     `<span class="chip"><a href="#" data-act="goMarker" data-t="${m}">${fmt(m)}</a><button class="x" data-act="delMarker" data-i="${i}" title="Remover">✕</button></span>`).join("");
+  const briefText = S.briefDraft ?? ((p.options || {}).brief || "");
+  const br = p.brief_result;
+  const briefBox = sh ? "" : `<details class="box brief-edit" ${S.briefOpen ? "open" : ""} data-briefbox>
+      <summary>Seu pedido${(p.options || {}).brief ? "" : " (nenhum)"}</summary>
+      <textarea id="briefEdit" rows="3" maxlength="1000" placeholder="${esc(BRIEF_PH[p.mode] || BRIEF_PH.free)}">${esc(briefText)}</textarea>
+      ${br && br.text ? `<div class="brief-out">${briefHtml(br, { suggest: false })}</div>` : ""}
+      <div class="row gap"><button class="btn small primary" data-act="briefRedo">⚡ Refazer a pré-edição com este pedido</button></div>
+      <p class="hint">O pedido escolhe os lances, a ordem, o ritmo e os cortes, e depois aplica os comandos (cor, efeitos, textos). O botão ⚡ Pré-editar do topo também segue o pedido salvo.</p>
+    </details>`;
   $("#tab-clips").innerHTML = `
+    ${briefBox}
     <label class="sel-row muted small">Sequência em edição <select data-act="seq">${seqOpts}</select></label>
     <div class="box small" id="clipSum">${summaryHtml()}</div>
     ${!sh ? (p.warnings || []).map(w => `<div class="warnbox">${esc(w)}</div>`).join("") : ""}
@@ -3068,11 +3217,12 @@ function retimeCaption(cap, text) {
 
 /* ------------------------------------------------------ barra de comandos */
 const CMD_CHIPS = {
-  main: ["mais contraste", "câmera lenta nos abates", "flash entre os cortes", "legenda em português",
-    "som da voz mais alto", "deixa com 8 minutos", "escurece o final"],
-  short: ["fundo desfocado", "legenda em português", "deixa com 30 segundos", "zoom no abate",
+  main: ["o meio tá arrastado", "câmera lenta nos abates", "tá escuro", "estilo trailer", "legenda em português",
+    "a música tá abafando a voz", "deixa com 8 minutos", "flash entre os cortes"],
+  short: ["fundo desfocado", "legenda em português", "deixa com 30 segundos", "zoom no abate", "pra viralizar",
     "texto \"QUE JOGADA\" no começo", "música mais baixa"],
-  free: ["mais contraste", "deixa com 1 minuto", "legenda em português", "tira os primeiros 5 segundos"],
+  free: ["tira as partes paradas", "tá escuro", "deixa com 1 minuto", "legenda em português", "sem firula",
+    "tira os primeiros 5 segundos"],
 };
 function renderCmdChips() {
   const el = $("#cmdChips");
@@ -3092,6 +3242,10 @@ function showCmdReply(r) {
   if ((r.done || []).length > 1 && r.engine === "ai") html += `<ul>${li(r.done)}</ul>`;
   if (failed.length) html += `<ul class="fail">${li(failed)}</ul>`;
   if ((r.unknown || []).length && (r.done || []).length) html += `<div class="fail">Não entendi: ${esc(r.unknown.join("; "))}</div>`;
+  if ((r.suggestions || []).length) {
+    html += `<div class="cmd-sugg">${(r.unknown || []).length || bad ? "Você quis dizer:" : "Veja também:"} ` +
+      r.suggestions.map(t => `<button type="button" data-cmdrun="${esc(t)}">${esc(t)}</button>`).join("") + `</div>`;
+  }
   const meta = [];
   if (r.engine === "ai") meta.push("interpretado pela IA (Claude)");
   if (r.note) meta.push(r.note);
@@ -3173,6 +3327,8 @@ function bindCommandBar() {
   });
   $("#cmdOut").addEventListener("click", e => {
     if (e.target.closest("[data-cmdclose]")) { hideCmdReply(); return; }
+    const run = e.target.closest("[data-cmdrun]");
+    if (run) { $("#cmdInput").value = run.dataset.cmdrun; runCommand(run.dataset.cmdrun); return; }
     const chip = e.target.closest("[data-cmd]");
     if (chip) { $("#cmdInput").value = chip.dataset.cmd; $("#cmdInput").focus(); }
   });
@@ -3325,6 +3481,7 @@ async function onAction(act, el, ev) {
       if (cid) { S.sel = cid; S.pickZoom = cid; $("#screen").style.cursor = "crosshair"; toast("Clique na prévia no ponto que o zoom deve aproximar."); }
       break;
     case "trAll": transitionAll(cid); break;
+    case "briefRedo": rerunAuto(false, ($("#briefEdit") || {}).value || ""); break;
     case "addText": addText(el.dataset.k); break;
     case "selText": {
       if (ev.target.closest("button, input, textarea, select")) break;
@@ -3574,7 +3731,9 @@ function bindAll() {
     if (!c) return;
     S.newMode = c.dataset.k;
     S.newFmt = null;
+    S.briefPrev = {};
     renderHomeCards();
+    if ($("#briefInput").value.trim()) previewBrief();
   });
   $("#fmtCards").addEventListener("click", e => {
     const c = e.target.closest(".fmt-card");
@@ -3582,8 +3741,28 @@ function bindAll() {
     S.newFmt = c.dataset.k;
     const f = S.modes[S.newMode].formats.find(x => x.key === S.newFmt);
     if (f) $("#newTarget").value = fmt(f.ideal_s, 0);
+    if (S.briefPrev) delete S.briefPrev.duration;
     renderHomeCards();
+    if ($("#briefInput").value.trim()) previewBrief();
   });
+  $("#briefInput").addEventListener("input", scheduleBrief);
+  $("#briefInput").addEventListener("keydown", e => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); createProject(); }
+  });
+  for (const id of ["#briefChips", "#briefOut"]) {
+    $(id).addEventListener("click", e => {
+      const b = e.target.closest("[data-brief]");
+      if (b) addBriefText(b.dataset.brief);
+    });
+  }
+  for (const id of ["#newTarget", "#newShorts", "#newTiktok60", "#newCaps"]) {
+    $(id).addEventListener("change", () => {
+      const k = Object.keys(BRIEF_FIELDS).find(x => BRIEF_FIELDS[x][0] === id);
+      if (S.briefPrev && k) delete S.briefPrev[k];      // mudou à mão: vale o que a pessoa escolheu
+      const box = $(id).closest("label");
+      if (box) box.classList.remove("from-brief");
+    });
+  }
   $("#fileInput").addEventListener("change", e => {
     const f = e.target.files[0];
     S.file = f || null;
@@ -3678,8 +3857,12 @@ function bindAll() {
   panel.addEventListener("pointerdown", e => { if (isField(e.target) && document.activeElement !== e.target) S.pre = snapshot(); });
   panel.addEventListener("input", e => {
     const el = e.target;
+    if (el.id === "briefEdit") { S.briefDraft = el.value; return; }
     if (el.dataset.bind && el.dataset.t !== "time") applyBind(el, false);
   });
+  panel.addEventListener("toggle", e => {
+    if (e.target.matches && e.target.matches("[data-briefbox]")) S.briefOpen = e.target.open;
+  }, true);
   panel.addEventListener("change", e => {
     const el = e.target;
     if (el.dataset.act === "seq") { selectSeq(el.value); return; }

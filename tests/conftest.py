@@ -1,7 +1,14 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# A configuração do servidor é lida quando ele é importado: define antes de qualquer teste.
+os.environ.update(THAUSEM_WORKSPACE=tempfile.mkdtemp(prefix="thausem-test-"), THAUSEM_PASSWORD="segredo",
+                  THAUSEM_WHISPER_MODEL="tiny", THAUSEM_RENDER_WORKERS="1")
+os.environ.pop("THAUSEM_AI", None)
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))

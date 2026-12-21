@@ -205,10 +205,29 @@ edição que os botões fariam, com Ctrl+Z desfazendo o comando inteiro.
   "nos cortes", "em tudo"). Cobre os ajustes do dia a dia: duração, cor, som,
   cortes, câmera lenta, congelar, transições, textos, efeitos, enquadramento
   dos verticais, legendas, logo e exportação.
-- **IA opcional (Claude):** o que o entendedor local não entende vai para o
-  Claude com um resumo do projeto. A resposta vem num formato fechado (só as
-  operações que o editor conhece) e passa pela mesma validação. Sem
-  credencial, tudo funciona só com o entendedor local.
+- **Reclamações viram correção:** quem assiste e não gosta descreve o
+  problema, não a solução. "Tá escuro" clareia (brilho e meios-tons), "a voz
+  tá baixa" sobe a voz e liga o abaixamento da música, "a música tá abafando a
+  voz" faz o contrário na música, "o som tá estourando" baixa o volume final e
+  liga o compressor, "o final ficou seco" escurece o fim, "não dá pra ver o
+  abate" põe câmera lenta nos abates. Antes, "tá escuro" escurecia ainda mais:
+  o entendedor lia "escuro" como pedido.
+- **Ritmo por região:** "o meio tá arrastado" tira o tempo parado antes e
+  depois de cada lance só no terço do meio, guardando 1 s antes e 0,7 s depois
+  do abate no CS2 (1,8 s e 1,2 s no LoL, onde a luta precisa de contexto).
+  "Tá muito corrido" faz o contrário, sem repetir imagem do clipe vizinho.
+- **Estilos:** "trailer", "dinâmico", "limpo", "profissional", "retrô",
+  "sombrio", "engraçado" e "viral" são conjuntos fixos de ajustes. O trailer,
+  por exemplo, usa cor impactante, escurecer entre os cortes, câmera lenta nos
+  3 melhores lances, uma subida no começo e o final escurecendo. Ctrl+Z desfaz
+  o estilo inteiro.
+- **Escrita informal:** abreviações, letras repetidas e erros de digitação
+  (distância de edição 1 ou 2, só contra as palavras que o editor conhece, e
+  nunca numa palavra que as regras já entendem). O editor mostra como
+  entendeu.
+- **Sem IA:** tudo isso roda no próprio servidor. O que não for entendido
+  volta com sugestões de frases parecidas para clicar. O Claude ficou como
+  extra opcional e desligado por padrão (`THAUSEM_AI=on`).
 - **O editor confere tudo:** cada operação tem limites (velocidade 0,1–8×,
   zoom 1–3×, cor dentro da faixa), e o que não dá para fazer volta como aviso
   em português, sem mudar nada.
@@ -296,6 +315,31 @@ escolhido.
   quebrava a criação do usuário do app. Agora a imagem trata isso. Os modelos
   de fala ficam num volume e não são baixados de novo a cada atualização.
 
+### 4.8 Pedido inicial
+
+Um editor profissional começa pelo briefing: o que o cliente quer antes de
+abrir a timeline. Na tela de envio, a pessoa escreve o pedido em qualquer modo,
+e ele vira três coisas:
+
+- **Opções da pré-edição:** duração ("vídeo de 8 minutos", "um vídeo curto"),
+  formato ("frag movie"), quantos cortes verticais e de quantos segundos,
+  plataformas, compilado de 1 min+ e legendas.
+- **Como escolher os lances:** só os grandes ("só as teamfights" = lutas com 2+
+  abates; "só os aces e 4Ks" = a partir de 4), a ordem ("guarda o melhor pro
+  final" = crescendo), a abertura com o melhor lance, o ritmo ("direto ao
+  ponto" diminui o contexto em volta de cada lance; "com mais contexto"
+  aumenta) e se entra câmera lenta automática. Se não houver lances grandes o
+  bastante para a duração, o vídeo fica mais curto e o editor avisa, em vez de
+  completar com lances fracos.
+- **Comandos depois da pré-edição:** qualquer comando da barra ("mais
+  contraste", "estilo trailer", "exporta em 1080p").
+
+O vocabulário muda por modo (teamfight, penta e Barão no LoL; ACE, 4K e clutch
+no CS2). O que não é detectado (Barão, dragão, torres, clutch, headshot,
+bomba) recebe um aviso honesto, com a saída: marcar o momento com **M**. O
+formulário mostra o que foi entendido enquanto a pessoa escreve, e o pedido
+fica salvo no projeto para refazer a pré-edição depois.
+
 ---
 
 ## 7. Como foi verificado
@@ -316,9 +360,15 @@ escolhido.
     mão, logo dentro da área segura; uma exportação com tudo junto sai com a
     duração exata, áudio e vídeo do mesmo tamanho, abre do preto e mostra o
     logo no canto certo.
-  - **comandos:** dezenas de frases (todas as do README) viram as operações
-    certas; cada operação muda o projeto como esperado; a IA é testada com um
-    cliente simulado, sem rede;
+  - **comandos sem IA:** mais de cem frases (todas as do README, reclamações,
+    estilos, ritmo e erros de digitação) viram as operações certas; cada
+    operação muda o projeto como esperado; tirar as partes paradas mantém o
+    abate com respiro e leva os textos junto; o extra do Claude é testado com
+    um cliente simulado, sem rede;
+  - **pedido inicial:** pedidos de LoL, CS2 e Livre viram as opções certas;
+    "só os 3K" deixa só o 3K do vídeo de teste no corte; um envio com pedido
+    sai sem cortes verticais quando pedido, com os comandos aplicados, e
+    "Refazer com este pedido" troca o pedido salvo;
   - **legendas automáticas:** começam sozinhas depois da análise, acompanham
     um corte sem transcrever de novo, não são sobrescritas por uma cópia
     atrasada do navegador, respeitam a correção à mão e trocam de idioma
@@ -332,7 +382,11 @@ escolhido.
   verticais, legendas, publicação e exportação, sem erros no console. No
   layout de celular também. Na barra de comandos: um comando duplo, Ctrl+Z
   voltando tudo, legendas seguindo um corte, frase não entendida, histórico
-  com ↑, e uma legenda corrigida à mão marcada como editada.
+  com ↑, e uma legenda corrigida à mão marcada como editada. No pedido
+  inicial: a lista do que foi entendido, os campos do formulário mudando
+  junto (e voltando quando a parte do texto é apagada), o resultado mostrado
+  ao abrir o editor, a caixa "Seu pedido" refazendo a pré-edição, e as
+  sugestões clicáveis quando um comando não é entendido.
 - **Imagem Docker:** fluxo completo dentro do container e atrás do Caddy com
   HTTPS:
   - análise de um vídeo de 90 s (640×360) em ~9 s;
@@ -364,11 +418,14 @@ escolhido.
   sintética. Gírias, nomes de jogadores e várias pessoas falando ao mesmo
   tempo no Discord podem sair com erros; a correção é feita à mão na aba
   Legendas.
-- **Comandos.** O entendedor local cobre os pedidos comuns, mas não entende
-  frases vagas ("o meio tá arrastado"); essas precisam da IA ligada.
-  Cor e som valem para o projeto inteiro, não para um corte só. A IA não foi
-  testada contra a API de verdade neste ambiente (sem credencial), só com um
-  cliente simulado.
+- **Comandos.** O entendedor local cobre os pedidos testados e variações
+  próximas; uma frase muito diferente pode não ser entendida (aí aparecem
+  sugestões). Cor e som valem para o projeto inteiro, não para um corte só.
+- **Pedido inicial.** Barão, dragão, torres, clutch, headshot e bomba não são
+  detectados: o pedido avisa e o momento precisa ser marcado com **M**.
+  "Teamfight" é lido como lance com 2 ou mais abates no kill feed.
+- **Extra do Claude.** Desligado por padrão e não testado contra a API de
+  verdade (sem credencial neste ambiente), só com um cliente simulado.
 
 ---
 

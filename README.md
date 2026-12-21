@@ -125,6 +125,9 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
      conexão cair);
    - escolha o modo, o formato (a duração ideal já vem preenchida) e quantos
      cortes por plataforma você quer;
+   - em **O que você espera do vídeo?**, escreva o pedido do seu jeito (veja
+     [Pedido inicial](#pedido-inicial)). Os campos do formulário já mudam
+     conforme o que foi entendido;
    - deixe marcado **Legendas automáticas em português (PT-BR)**: a fala é
      transcrita logo depois da análise.
 2. **Revise na timeline:**
@@ -171,6 +174,38 @@ A **faixa da sequência** (acima da timeline) mostra o vídeo como vai sair:
 clipes, textos e efeitos no tempo final. Clique para ir ao ponto, arraste os
 textos e efeitos para mudar o tempo.
 
+### Pedido inicial
+
+Antes de enviar o vídeo, em qualquer modo (Livre, LoL ou CS2), escreva o que
+você espera, como falaria com um editor. Enquanto você escreve, aparece a lista
+do que o editor vai seguir, e os campos de duração, cortes e legendas mudam
+junto (com destaque). Clique nos exemplos para juntar ao pedido.
+
+| Modo | Exemplo de pedido |
+|---|---|
+| LoL | "vídeo de 8 minutos só com as teamfights, guarda o melhor pro final, legenda em português e 2 cortes por plataforma" |
+| CS2 | "frag movie de 2 minutos só com os aces e 4Ks, câmera lenta nos abates e flash entre os cortes" |
+| Livre | "vídeo de 5 minutos com os melhores momentos, tira as partes paradas e começa com o melhor momento" |
+
+O que o pedido controla:
+- **na escolha dos lances:** duração, formato, só lances grandes (teamfights,
+  pentakill; 2K, 3K, 4K, ACE), ordem (cronológica ou "o melhor no final"),
+  abertura com o melhor lance, ritmo ("direto ao ponto", "com mais contexto"),
+  com ou sem câmera lenta automática;
+- **nos cortes verticais:** quantos, de quantos segundos, só para algumas
+  plataformas ("só para TikTok e Reels"), compilado de 1 min+ do TikTok;
+- **depois da pré-edição:** qualquer [comando](#comandos) ("mais contraste",
+  "estilo trailer", "legenda em português", "exporta em 1080p").
+
+O editor diz com honestidade o que não detecta sozinho: Barão, dragão e torres
+no LoL; clutch, headshot e bomba no CS2. Para esses, marque o momento com **M**
+e refaça a pré-edição.
+
+Ao abrir o projeto, o resultado do pedido aparece embaixo do vídeo. Na aba
+**Cortes**, a caixa **Seu pedido** deixa mudar o texto e **Refazer a
+pré-edição com este pedido**. O botão **⚡ Pré-editar** do topo também segue o
+pedido salvo.
+
 ### Comandos
 
 Na barra embaixo do vídeo (atalho **/**), escreva o que quer mudar, em
@@ -182,30 +217,40 @@ comandos anteriores.
 
 | Pedido | Exemplos |
 |---|---|
+| Problemas | "tá escuro", "tá estourado", "a cor tá apagada", "a voz tá baixa", "a música tá abafando a voz", "o som tá estourando", "o final ficou seco", "não dá pra ver o abate" |
+| Ritmo | "o meio tá arrastado", "demora pra começar", "tira as partes paradas", "tá muito corrido" |
+| Estilos | "estilo trailer", "deixa mais dinâmico", "sem firula", "deixa profissional", "pra viralizar", "estilo retrô", "clima sombrio", "estilo meme" |
 | Duração | "deixa com 8 minutos", "mais curto", "deixa o reels com 25 segundos" |
 | Cor | "mais contraste", "menos saturação", "mais quente", "preto e branco", "cara de cinema" |
 | Som | "música mais baixa", "aumenta a voz", "deixa a música 30%", "melhora a voz" |
 | Cortes | "tira os primeiros 10 segundos", "corta de 1:20 até 1:35", "apaga o segundo clipe", "divide aqui" |
-| Ritmo | "câmera lenta nos abates", "slow nas 3 melhores jogadas", "acelera esse trecho 1.5x", "congela por 2 segundos", "zoom no abate" |
+| Efeitos | "câmera lenta nos abates", "slow nas 3 melhores jogadas", "acelera esse trecho 1.5x", "congela por 2 segundos", "zoom no abate" |
 | Transições | "flash entre os cortes", "escurece o final", "dissolve no começo" |
 | Texto e efeitos | `coloca o texto "QUE JOGADA" no 0:45`, "whoosh nos cortes", "impacto nos abates", "gancho: ACE NO ÚLTIMO ROUND" |
 | Verticais | "fundo desfocado", "facecam em cima no TikTok", "refaz os cortes com 4 por plataforma" |
 | Legendas | "legenda em português", "legenda em inglês nos cortes", "grava a legenda no vídeo", "tira a legenda" |
 | Outros | "logo no canto superior direito", "exporta em 1080p 60 fps", "exporta tudo", "desfaz", "modo LoL" |
 
-O editor entende esses pedidos sozinho, sem internet. Para pedidos mais
-livres ("deixa com cara de trailer", "o meio tá arrastado"), ligue a **IA
-(Claude)**:
+**Tudo isso funciona sem IA e sem internet:** o próprio editor entende os
+pedidos, inclusive:
+- **reclamações:** "tá escuro" clareia, "a voz tá baixa" sobe a voz e abaixa a
+  música quando você fala;
+- **estilos:** cada um é um conjunto de ajustes (o trailer, por exemplo, usa
+  cor impactante, escurecer entre os cortes, câmera lenta nos 3 melhores
+  lances e um final que escurece), desfeito de uma vez com Ctrl+Z;
+- **ritmo:** "o meio tá arrastado" tira o tempo parado antes e depois de cada
+  lance só no meio do vídeo, sempre deixando o abate com respiro;
+- **escrita informal:** abreviações ("vc", "mt", "pfv"), letras repetidas
+  ("maaais") e erros de digitação ("contrate", "legeda", "musca"). O editor
+  avisa como entendeu: "Entendi “contrate” como “contraste”".
 
-- **No PC:** instale o CLI da Anthropic e rode `ant auth login` (entra pelo
-  navegador, sem criar chave), ou defina `ANTHROPIC_API_KEY` antes de abrir o
-  editor.
-- **No servidor:** coloque `ANTHROPIC_API_KEY=...` no `.env`.
+Quando algo não é entendido, aparecem sugestões parecidas para clicar.
 
-Com a IA ligada, o que o entendedor local não entende vai para o Claude, junto
-com um resumo do projeto (duração, clipes, abates, cor, som; **nunca o
-vídeo**). O Claude devolve as mesmas operações que o entendedor local, e o
-editor confere cada uma antes de aplicar. `THAUSEM_AI=off` desliga a IA.
+**Extra opcional (desligado):** dá para mandar ao Claude o que o editor não
+entender. Isso só acontece com `THAUSEM_AI=on`, o pacote de
+`requirements-ai.txt` instalado e uma credencial da Anthropic (`ant auth login`
+ou `ANTHROPIC_API_KEY`). Vai só o pedido e um resumo do projeto, nunca o
+vídeo.
 
 ### Legendas em PT-BR
 
@@ -268,9 +313,9 @@ Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
 | `THAUSEM_HOST` / `THAUSEM_PORT` | `127.0.0.1` / `8765` | onde o `run.py` escuta |
 | `THAUSEM_HWACCEL` | vazio | decodificação por placa de vídeo na análise (`auto`, `cuda`, `d3d11va`...); vazio = CPU, o mais seguro |
 | `THAUSEM_FFMPEG` / `THAUSEM_FFPROBE` | PATH | caminho de um FFmpeg específico |
-| `ANTHROPIC_API_KEY` | vazio | liga os comandos livres com o Claude (no PC, `ant auth login` também serve) |
-| `THAUSEM_AI` | `auto` | `off` desliga a IA dos comandos |
-| `THAUSEM_AI_MODEL` / `THAUSEM_AI_EFFORT` | Claude Opus (veja `thausem/ai.py`) / `low` | modelo e esforço usados nos comandos livres |
+| `THAUSEM_AI` | `off` | `on` liga o extra opcional do Claude (precisa de `requirements-ai.txt` e credencial) |
+| `ANTHROPIC_API_KEY` | vazio | credencial do extra opcional (no PC, `ant auth login` também serve) |
+| `THAUSEM_AI_MODEL` / `THAUSEM_AI_EFFORT` | Claude Opus (veja `thausem/ai.py`) / `low` | modelo e esforço do extra opcional |
 
 ## Estrutura
 
@@ -286,9 +331,10 @@ thausem/
   render.py             render em segmentos + mixagem/loudness, quadro exato
   overlay.py            textos em ASS: gancho, legenda palavra a palavra, contador de abates
   captions.py           legendas com faster-whisper (opcional), vocabulário de cada jogo
-  commands.py           operações de edição pedidas por comando (as mesmas para o local e a IA)
-  command_parser.py     entendedor de comandos em português (offline)
-  ai.py                 comandos livres com o Claude (opcional)
+  commands.py           operações de edição pedidas por comando (cor, ritmo, estilos, cortes...)
+  command_parser.py     entendedor de comandos em português (offline): reclamações, estilos, erros de digitação
+  brief.py              pedido inicial: duração, lances, ordem, ritmo e cortes, nos três modos
+  ai.py                 extra opcional e desligado: comandos livres com o Claude
   beats.py              BPM, batidas, drop e cortes na batida
   sfx.py                whoosh e impacto sintetizados
   publish.py            títulos, capítulos, hashtags, thumbnails
@@ -319,9 +365,13 @@ verificam:
 - **ferramentas de edição:** congelar, transições, volume por clipe, textos,
   efeitos e logo, inclusive uma exportação com tudo junto na duração exata;
 - **gravação corrompida:** não trava a análise;
-- **comandos:** dezenas de frases em português viram as operações certas, e
-  cada operação muda o projeto como esperado (a IA é testada com um cliente
-  simulado, sem rede);
+- **comandos sem IA:** mais de cem frases em português (incluindo
+  reclamações, estilos e erros de digitação) viram as operações certas, e cada
+  operação muda o projeto como esperado (o extra do Claude é testado com um
+  cliente simulado, sem rede);
+- **pedido inicial:** pedidos de LoL, CS2 e Livre mudam a duração, os lances
+  escolhidos (só 3K, por exemplo), a ordem e os cortes, e os comandos do pedido
+  são aplicados depois da pré-edição;
 - **legendas automáticas:** começam depois da análise, acompanham um corte
   sem transcrever de novo, respeitam a correção à mão e trocam de idioma;
 - **API:** login, envio com retomada, edição, exportação e download.

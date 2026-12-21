@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, ai, analysis, autoedit, beats, captions, media, overlay, publish, render, sfx
-from . import command_parser, commands
+from . import brief, command_parser, commands
 from .config import load_settings
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, SHORT_PLATFORMS, get_profile, public_profiles
 from .retime import FREEZE_SPAN
@@ -354,10 +354,13 @@ def _analyze(pid: str) -> None:
         _set_progress(pid, 0.9, "Montando a pré-edição")
         p = load(pid)
         opts = p.get("options", {})
+        b = _brief_of(opts)
+        prefs = b["prefs"] if b else {}
         edit = autoedit.auto_edit(a, opts.get("mode", "free"), float(opts.get("duration", 60)),
                                   opts.get("format"), int(opts.get("shorts_count", 3)),
                                   markers=p.get("markers") or [], tiktok60=bool(opts.get("tiktok60")),
-                                  info=info)
+                                  info=info, teaser=prefs.get("teaser"), effects=prefs.get("effects", True),
+                                  prefs=prefs)
         _set_progress(pid, 0.93, "Gerando as miniaturas")
         th_film.join()
         if want_proxy and must_wait:
@@ -369,13 +372,21 @@ def _analyze(pid: str) -> None:
                 raise media.MediaError("Este vídeo não toca no navegador e a conversão para a prévia "
                                        f"falhou: {proxy['err'][-300:]}")
 
+        brief_jobs: list[dict] = []
+
         def fin(q: dict) -> None:
             _apply_edit(q, edit, keep_user=False)
             mediainfo["proxy"] = proxy["done"] or (d / "proxy.mp4").exists()
             q["media"] = mediainfo
             q.setdefault("export", {})
+            try:
+                brief_jobs[:] = _apply_brief_ops(pid, q, b, a)
+            except Exception:  # noqa: BLE001 - o pedido nunca impede o projeto de abrir
+                log_exc(f"pedido inicial do projeto {pid}")
             q.update(status="ready", message="Pré-edição pronta", error=None)
         q = mutate(pid, fin)
+        for j in brief_jobs:
+            _queue_render(pid, j["targets"])
         auto = _cap_auto(q)
         if auto:
             start_captions_job(pid, ["main", "shorts"], _cap_lang(auto.get("language")))
@@ -467,7 +478,17 @@ def list_projects() -> list[dict]:
     return sorted(out, key=lambda x: -(x.get("created") or 0))
 
 
-def _options(body: dict) -> dict:
+def _options(body: dict, apply_brief: bool | None = None) -> dict:
+    """Opções da pré-edição. O pedido escrito (`brief`) muda duração, formato, cortes e legendas, a não ser que
+    o formulário já mostre isso (`brief_applied`)."""
+    text = str(body.get("brief") or "").strip()[:brief.MAX_LEN]
+    if apply_brief is None:
+        apply_brief = not body.get("brief_applied")
+    if text and apply_brief and body.get("mode", "free") in PROFILES:
+        ov = brief.parse_brief(text, body.get("mode", "free"), body)["options"]
+        body = {**body, **ov}
+        if "mode" in ov and "format" not in ov:
+            body.pop("format", None)
     mode = body.get("mode", "free")
     if mode not in PROFILES:
         raise HTTPException(400, "Modo inválido")
@@ -482,7 +503,36 @@ def _options(body: dict) -> dict:
             "shorts_count": max(0, min(8, int(body.get("shorts_count", 3) or 0))),
             "tiktok60": bool(body.get("tiktok60", False)),
             "captions_auto": bool(body.get("captions_auto", False)),
-            "captions_language": _cap_lang(body.get("captions_language"))}
+            "captions_language": _cap_lang(body.get("captions_language")),
+            "brief": text}
+
+
+def _brief_of(opts: dict) -> dict | None:
+    text = (opts or {}).get("brief") or ""
+    return brief.parse_brief(text, opts.get("mode", "free"), opts) if text.strip() else None
+
+
+def _apply_brief_ops(pid: str, q: dict, b: dict | None, a: Any) -> list[dict]:
+    """Depois da pré-edição: os comandos do pedido ("câmera lenta nos abates") e o resumo para o editor mostrar."""
+    if not b:
+        q.pop("brief_result", None)
+        return []
+    out = commands.apply_ops(q, b["ops"], commands.Ctx(target="main", analysis=lambda: a)) if b["ops"] else \
+        commands.Outcome()
+    q["brief_result"] = {"text": b["text"], "understood": b["understood"], "notes": b["notes"],
+                         "unknown": b["unknown"], "suggestions": b["suggestions"], "done": out.done,
+                         "failed": out.failed, "at": time.time()}
+    return [j for j in out.jobs if j.get("kind") == "render"]
+
+
+@app.post("/api/brief")
+def preview_brief(body: dict = Body(...)) -> dict:
+    """O que o editor entendeu do pedido (para mostrar enquanto a pessoa escreve)."""
+    mode = body.get("mode", "free")
+    if mode not in PROFILES:
+        mode = "free"
+    b = brief.parse_brief(str(body.get("text") or ""), mode, body)
+    return {k: b[k] for k in ("options", "prefs", "understood", "notes", "unknown", "suggestions", "fixes", "hints")}
 
 
 def _create_project(name: str, opts: dict, source: dict) -> dict:
@@ -820,11 +870,20 @@ def rerun_autoedit(pid: str, body: dict = Body(...)) -> dict:
     if p.get("status") != "ready":
         raise HTTPException(409, "O projeto ainda não está pronto.")
     a = load_analysis(pid)
-    opts = _options(body)
+    old_opts = p.get("options") or {}
+    use_brief = bool(body.get("use_brief", True))
+    if "brief" in body:                  # "Refazer com este pedido": o pedido novo vale, inclusive duração e cortes
+        opts = _options(body, apply_brief=True)
+    else:                                # botão Pré-editar: vale o que está na barra; o pedido só escolhe os lances
+        opts = {**_options(body, apply_brief=False), "brief": old_opts.get("brief", "")}
+    b = _brief_of(opts) if use_brief else None
+    prefs = b["prefs"] if b else {}
     markers = (p.get("markers") or []) if body.get("use_markers", True) else []
+    teaser = body.get("teaser") if body.get("teaser") is not None else prefs.get("teaser")
+    effects = bool(body.get("effects", prefs.get("effects", True)))
     edit = autoedit.auto_edit(a, opts["mode"], opts["duration"], opts["format"], opts["shorts_count"],
-                              markers=markers, teaser=body.get("teaser"), effects=bool(body.get("effects", True)),
-                              tiktok60=opts["tiktok60"], info=p["source"])
+                              markers=markers, teaser=teaser, effects=effects,
+                              tiktok60=opts["tiktok60"], info=p["source"], prefs=prefs)
 
     parts = body.get("parts") or ["all"]
 
@@ -836,9 +895,15 @@ def rerun_autoedit(pid: str, body: dict = Body(...)) -> dict:
         else:
             _apply_edit(q, edit)
             keep = {k: (q.get("options") or {}).get(k, opts[k]) for k in ("captions_auto", "captions_language")}
+            if "brief" in body and b and "captions_auto" in b["options"]:
+                keep = {"captions_auto": opts["captions_auto"], "captions_language": opts["captions_language"]}
+                q["captions_auto"] = {"enabled": opts["captions_auto"], "language": opts["captions_language"]}
             q["options"] = {**opts, **keep}
+            state["jobs"] = _apply_brief_ops(pid, q, b, a)
         state["rebuilt"], state["todo"] = captions_sync(pid, q)
     q = mutate(pid, fn)
+    for j in state.get("jobs") or []:
+        _queue_render(pid, j["targets"])
     _caption_reply(pid, q, state)
     return get_project(pid)
 
@@ -867,7 +932,7 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
                        sel=str(body["sel"])[:16] if body.get("sel") else None,
                        analysis=lambda: load_analysis(pid))
     use_ai = body.get("ai", "auto")
-    parsed = command_parser.parse(text, ctx)
+    parsed = command_parser.parse(text, {"mode": p.get("mode", "free")})
     ops, engine, reply, note = parsed.ops, "local", "", ""
     if not parsed.complete and use_ai != "off" and ai.available():
         try:
@@ -875,10 +940,8 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
             ops, engine = ai_ops, "ai"
         except ai.AIUnavailable as exc:
             note = f"IA indisponível ({exc}); usei o entendedor local."
-    elif not parsed.complete and use_ai != "off":
-        st = ai.status()
-        if st["reason"] and not parsed.ops:
-            note = f"Para pedidos livres, ligue a IA: {st['reason']}."
+    if parsed.fixes and engine == "local":
+        note = "Entendi " + _join_pt([f"“{a}” como “{b}”" for a, b in parsed.fixes[:4]]) + "."
     state: dict = {}
 
     def fn(q: dict) -> None:
@@ -903,17 +966,16 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
     extra = _caption_reply(pid, q, state)
     jobs += [j for j in extra.get("jobs", []) if all(j["id"] != k["id"] for k in jobs)]
     unknown = [] if engine == "ai" else parsed.unknown
+    suggestions = command_parser.suggest(" ".join(unknown) or text) if unknown or not ops else []
     if not reply:
         reply = " ".join(out.done)
     if not out.done and not out.failed and not out.client:
         if unknown or not ops:
-            hint = " ".join(parsed.hints) if parsed.hints else \
-                'Exemplos: "mais contraste", "deixa com 8 minutos", "câmera lenta nos abates", ' \
-                '"legenda em português", "tira os primeiros 10 segundos".'
+            hint = " ".join(parsed.hints) if parsed.hints else "Experimente: " + _join_pt([f"“{x}”" for x in suggestions]) + "."
             reply = reply or f"Não entendi “{_join_pt(unknown) or text}”. {hint}"
     return {"reply": reply, "done": out.done, "failed": out.failed, "unknown": unknown, "hints": parsed.hints,
-            "note": note, "engine": engine, "ops": ops, "client": out.client, "jobs": jobs,
-            "changed": bool(ops) and bool(out.done), "project": get_project(pid) if ops else None}
+            "suggestions": suggestions, "note": note, "engine": engine, "ops": ops, "client": out.client,
+            "jobs": jobs, "changed": bool(ops) and bool(out.done), "project": get_project(pid) if ops else None}
 
 
 # ---------------------------------------------------------------------------

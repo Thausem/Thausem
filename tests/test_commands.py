@@ -241,8 +241,11 @@ def test_ai_off_without_credentials(monkeypatch, tmp_path):
     for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path / "vazio"))
+    monkeypatch.delenv("THAUSEM_AI", raising=False)
+    assert "desligada" in ai.status()["reason"]           # padrão: sem IA
+    monkeypatch.setenv("THAUSEM_AI", "on")
     st = ai.status()
-    assert st["available"] is False and st["reason"]
+    assert st["available"] is False and st["reason"] and "desligada" not in st["reason"]
     monkeypatch.setenv("THAUSEM_AI", "off")
     assert "desligada" in ai.status()["reason"]
 
@@ -257,6 +260,10 @@ README_EXAMPLES = [
     "fundo desfocado", "facecam em cima no TikTok", "refaz os cortes com 4 por plataforma", "legenda em português",
     "legenda em inglês nos cortes", "grava a legenda no vídeo", "tira a legenda", "logo no canto superior direito",
     "exporta em 1080p 60 fps", "exporta tudo", "desfaz", "modo LoL", "som mais limpo", "tira o som do clipe",
+    "tá escuro", "tá estourado", "a cor tá apagada", "a voz tá baixa", "a música tá abafando a voz",
+    "o som tá estourando", "o final ficou seco", "não dá pra ver o abate", "o meio tá arrastado",
+    "demora pra começar", "tira as partes paradas", "tá muito corrido", "estilo trailer", "deixa mais dinâmico",
+    "sem firula", "deixa profissional", "pra viralizar", "estilo retrô", "clima sombrio", "estilo meme",
 ]
 
 
@@ -270,3 +277,132 @@ def test_cut_points_are_not_vertical_cuts():
     assert "scope" not in first("whoosh nos cortes")
     assert first("whoosh nos cortes verticais")["scope"] == "shorts"
     assert first("refaz os cortes com 4 por plataforma")["value"] == 4
+
+
+# --------------------------------------------------------------- sem IA: reclamações, ritmo, estilos, digitação
+
+@pytest.mark.parametrize("text, expect", [
+    # reclamação = o contrário do problema
+    ("tá escuro", {"op": "color", "param": "brightness", "action": "inc"}),
+    ("o vídeo ficou muito escuro", {"op": "color", "param": "brightness", "action": "inc", "value": 2.0}),
+    ("menos escuro", {"op": "color", "param": "brightness", "action": "inc"}),
+    ("deixa mais escuro", {"op": "color", "param": "brightness", "action": "dec"}),
+    ("tá estourado", {"op": "color", "param": "brightness", "action": "dec"}),
+    ("a cor tá apagada", {"op": "color", "param": "contrast", "action": "inc"}),
+    ("tá saturado demais", {"op": "color", "param": "saturation", "action": "dec"}),
+    ("a imagem tá amarelada", {"op": "color", "param": "temperature", "action": "dec"}),
+    ("tá embaçado", {"op": "color", "param": "sharpen", "action": "inc"}),
+    ("a voz tá baixa", {"op": "audio", "param": "voice_volume", "action": "inc"}),
+    ("não dá pra ouvir o que eu falo", {"op": "audio", "param": "voice_volume", "action": "inc"}),
+    ("a música tá alta", {"op": "audio", "param": "music_volume", "action": "dec"}),
+    ("a música tá abafando a voz", {"op": "audio", "param": "music_volume", "action": "dec"}),
+    ("o som tá baixo", {"op": "audio", "param": "loudness", "action": "inc"}),
+    ("o som tá estourando", {"op": "audio", "param": "loudness", "action": "dec"}),
+    ("os tiros tão muito altos", {"op": "audio", "param": "game_volume", "action": "dec"}),
+    ("tem chiado", {"op": "audio", "param": "voice_enhance", "action": "inc"}),
+    ("tá muito longo", {"op": "duration", "action": "dec"}),
+    ("ficou curto demais", {"op": "duration", "action": "inc"}),
+    ("o final ficou seco", {"op": "end_fade"}),
+    ("não dá pra ver o abate", {"op": "slowmo", "where": "kills"}),
+    ("a legenda tá atrasada", {"op": "captions", "action": "on"}),
+    # ritmo
+    ("o meio tá arrastado", {"op": "tighten", "param": "middle", "action": "inc"}),
+    ("o começo tá lento", {"op": "tighten", "param": "start"}),
+    ("demora pra começar", {"op": "tighten", "param": "start"}),
+    ("o final tá parado", {"op": "tighten", "param": "end"}),
+    ("tira as partes paradas", {"op": "tighten", "param": "all", "action": "inc"}),
+    ("tá muito corrido", {"op": "tighten", "action": "dec"}),
+    ("o tiktok tá arrastado", {"op": "tighten", "scope": "shorts", "platform": "tiktok"}),
+    # estilos
+    ("deixa com cara de trailer", {"op": "style", "param": "trailer"}),
+    ("estilo épico", {"op": "style", "param": "trailer"}),
+    ("deixa mais dinâmico", {"op": "style", "param": "dynamic"}),
+    ("sem firula", {"op": "style", "param": "calm"}),
+    ("deixa profissional", {"op": "style", "param": "pro"}),
+    ("pra viralizar", {"op": "style", "param": "viral"}),
+    ("estilo retrô", {"op": "style", "param": "retro"}),
+    ("clima sombrio", {"op": "style", "param": "dark"}),
+    ("estilo meme", {"op": "style", "param": "funny"}),
+    # escrita informal e erros de digitação
+    ("aumenta o contrate", {"op": "color", "param": "contrast", "action": "inc"}),
+    ("legeda em portugues", {"op": "captions", "text": "pt"}),
+    ("tira a musca", {"op": "audio", "param": "music_volume", "action": "off"}),
+    ("transicao de flahs", {"op": "transition", "param": "flash"}),
+    ("deixa mais claaaaro", {"op": "color", "param": "brightness", "action": "inc"}),
+    ("vc pode por mt brilho pfv", {"op": "color", "param": "brightness", "action": "inc"}),
+    ("trnasição de dissolver nos cortes verticias", {"op": "transition", "param": "dissolve", "scope": "shorts"}),
+])
+def test_parser_understands_without_ai(text, expect):
+    r = parse(text, {"mode": "cs2"})
+    assert r.complete, (text, r)
+    got = r.ops[0]
+    assert {k: got.get(k) for k in expect} == expect, (text, r.ops)
+
+
+def test_complaints_do_not_hijack_commands():
+    assert first("mais contraste") == {"op": "color", "param": "contrast", "action": "inc"}
+    assert first("câmera lenta nos abates")["op"] == "slowmo"
+    assert first("fundo desfocado")["op"] == "layout"           # "desfocado" aqui não é imagem borrada
+    assert first("som mais limpo")["op"] == "audio"            # "limpo" aqui não é o estilo limpo
+    assert first("deixa o reels com 25 segundos")["op"] == "duration"
+    assert first("logo maior")["op"] == "logo"
+
+
+def test_typo_fixes_are_reported():
+    r = parse("aumenta o contrate")
+    assert ("contrate", "contraste") in r.fixes
+    assert parse("mais contraste").fixes == []
+    from thausem.command_parser import normalize
+    assert normalize("parte do meio")[0] == "parte do meio"     # palavra certa não é "corrigida"
+
+
+def test_suggestions_for_unknown_text():
+    from thausem.command_parser import EXAMPLES, suggest
+    assert all(parse(e).complete for e in EXAMPLES), [e for e in EXAMPLES if not parse(e).complete]
+    s = suggest("faz alguma coisa com os abates")
+    assert len(s) == 3 and any("abates" in x for x in s)
+    assert len(suggest("xyzzy")) == 3
+
+
+def test_tighten_trims_around_kills_and_moves_texts():
+    p = _project()
+    p["texts"] = [{"id": "t", "text": "FIM", "start": 26.0, "end": 28.0}]
+    out = run(p, "tira as partes paradas")
+    assert not out.failed and "main" in out.changed
+    tl = p["timeline"]
+    b, c = tl[1], tl[2]
+    assert b["start"] <= 25.0 - 1.0 + 1e-6 and b["end"] >= 25.0 + 0.7 - 1e-6   # o abate continua com respiro
+    assert c["start"] <= 45.0 - 1.0 + 1e-6 and c["end"] >= 45.0 + 0.7 - 1e-6
+    new_len = timeline_length(tl)
+    assert new_len < 30 - 5
+    assert p["texts"][0]["end"] <= new_len + 1e-6                 # o texto do fim andou junto
+    assert "partes paradas" in " ".join(out.done)
+
+
+def test_tighten_region_and_loosen():
+    p = _project()
+    run(p, "o meio tá arrastado")
+    tl = p["timeline"]
+    assert (tl[0]["start"], tl[0]["end"]) == (0, 10) and (tl[2]["start"], tl[2]["end"]) == (40, 50)
+    assert tl[1]["end"] - tl[1]["start"] < 10
+    before = timeline_length(p["timeline"])
+    out = run(p, "tá muito corrido")
+    assert not out.failed
+    assert timeline_length(p["timeline"]) > before
+    for a, b in zip(p["timeline"], p["timeline"][1:]):           # nunca repete imagem do clipe vizinho
+        assert a["end"] <= b["start"] + 1e-6
+
+
+def test_styles_apply_several_ops_in_one_step():
+    p = _project()
+    out = C.apply_ops(p, [{"op": "style", "param": "trailer"}], C.Ctx())
+    assert out.done[0].startswith("Estilo trailer:")
+    assert any(c.get("transition") == "black" for c in p["timeline"])
+    assert p["export"]["fade_out_video"] > 0
+    assert any(m["name"] == "riser" for m in p["sfx_marks"])
+    p = _project()
+    p["timeline"][1]["transition"] = "flash"
+    out = C.apply_ops(p, [{"op": "style", "param": "calm"}], C.Ctx())
+    assert not any(c.get("transition") for c in p["timeline"]) and not out.failed
+    out = C.apply_ops(_project(), [{"op": "style", "param": "nada"}], C.Ctx())
+    assert out.failed

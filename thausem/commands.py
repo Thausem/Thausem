@@ -32,6 +32,62 @@ from . import autoedit, beats
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, get_profile, short_rule
 from .retime import FREEZE_SPAN, clip_out_length, clip_pieces, sequence, src_to_out_in_clip, timeline_length
 
+PACE_REGIONS = {"start": "no começo", "middle": "no meio", "end": "no final", "all": ""}
+# segundos mínimos guardados antes e depois do lance ao tirar as partes paradas
+PACE_KEEP = {"cs2": (1.0, 0.7), "lol": (1.8, 1.2), "free": (1.2, 0.9)}
+
+# Estilos prontos: cada um é uma lista de operações comuns (Ctrl+Z desfaz tudo junto)
+STYLES = {
+    "trailer": ("trailer", [
+        {"op": "color_preset", "param": "punchy"},
+        {"op": "transition", "param": "black"},
+        {"op": "slowmo", "where": "best", "index": 3},
+        {"op": "sfx_add", "param": "riser", "where": "start"},
+        {"op": "end_fade", "value": 2.0},
+    ]),
+    "dynamic": ("dinâmico", [
+        {"op": "tighten", "param": "all", "action": "inc"},
+        {"op": "zoom", "action": "inc", "where": "kills"},
+        {"op": "sfx_add", "param": "whoosh", "where": "all"},
+    ]),
+    "calm": ("limpo, sem efeitos", [
+        {"op": "transition", "param": "cut"},
+        {"op": "slowmo_off"},
+        {"op": "freeze_off"},
+        {"op": "audio", "param": "sfx", "action": "off"},
+        {"op": "color_preset", "param": "neutral"},
+    ]),
+    "pro": ("profissional", [
+        {"op": "color_preset", "param": "auto"},
+        {"op": "audio", "param": "voice_enhance", "action": "on"},
+        {"op": "audio", "param": "compressor", "action": "on"},
+        {"op": "audio", "param": "loudness", "action": "set", "value": -14.0},
+        {"op": "end_fade", "value": 1.5},
+    ]),
+    "retro": ("retrô", [
+        {"op": "color_preset", "param": "soft"},
+        {"op": "color", "param": "temperature", "action": "inc", "value": 2.0},
+        {"op": "color", "param": "saturation", "action": "dec"},
+    ]),
+    "dark": ("sombrio", [
+        {"op": "color", "param": "contrast", "action": "inc", "value": 2.0},
+        {"op": "color", "param": "brightness", "action": "dec"},
+        {"op": "color", "param": "saturation", "action": "dec", "value": 2.0},
+        {"op": "color", "param": "temperature", "action": "dec"},
+    ]),
+    "funny": ("engraçado", [
+        {"op": "freeze", "where": "best"},
+        {"op": "zoom", "action": "inc", "where": "best", "value": 1.35},
+        {"op": "sfx_add", "param": "pop", "where": "best"},
+    ]),
+    "viral": ("para viralizar", [
+        {"op": "tighten", "param": "start", "action": "inc", "value": 2.0},
+        {"op": "tighten", "param": "all", "action": "inc"},
+        {"op": "zoom", "action": "inc", "where": "kills"},
+        {"op": "captions", "action": "on", "text": "pt"},
+    ]),
+}
+
 SCOPES = ("current", "main", "shorts", "all")
 WHERES = ("cursor", "selected", "kills", "best", "all", "start", "end", "time", "index")
 ACTIONS = ("inc", "dec", "set", "on", "off")
@@ -119,6 +175,9 @@ OPS = {
     "shorts_regen": "refaz os cortes verticais (value = quantos por plataforma)",
     "logo": "logo (action on/off/inc/dec; param = pos|size|opacity; text = tl|tr|bl|br)",
     "export": "exporta (scope = o que exportar)",
+    "tighten": "ritmo: tira as partes paradas antes e depois de cada lance (param = start|middle|end|all; "
+               "action dec = deixa menos corrido; value 2 = mais forte)",
+    "style": "estilo pronto (param = trailer|dynamic|calm|pro|retro|dark|funny|viral)",
 }
 
 
@@ -1268,6 +1327,143 @@ def h_export(p, op, ctx, out):
     out.done.append(f"Exportando {len(tg)} vídeo(s): acompanhe na aba Exportar.")
 
 
+def ripple_insert(owner: dict, at: float, d: float) -> None:
+    """Textos e efeitos depois de `at` andam `d` segundos (o vídeo ficou mais longo ali)."""
+    if d <= 0:
+        return
+    texts = []
+    for t in owner.get("texts") or []:
+        if t["start"] >= at:
+            texts.append({**t, "start": round(t["start"] + d, 3), "end": round(t["end"] + d, 3)})
+        elif t["end"] > at:
+            texts.append({**t, "end": round(t["end"] + d, 3)})
+        else:
+            texts.append(t)
+    if "texts" in owner:
+        owner["texts"] = texts
+    if "sfx_marks" in owner:
+        owner["sfx_marks"] = [{**m, "t": round(m["t"] + d, 3)} if m["t"] >= at else m for m in owner["sfx_marks"]]
+
+
+def _anchors(p: dict, c: dict) -> list[float]:
+    """Instantes que precisam aparecer no clipe: abates, o lance marcado e as marcações."""
+    ts = [float(k["t"]) for k in p.get("kills") or [] if c["start"] <= float(k["t"]) <= c["end"]]
+    if c.get("fx_t") is not None:
+        ts.append(float(c["fx_t"]))
+    ts += [float(m) for m in p.get("markers") or [] if isinstance(m, (int, float)) and c["start"] <= m <= c["end"]]
+    return sorted(ts)
+
+
+def _region(items: list, region: str) -> list:
+    if not items:
+        return []
+    L = items[-1][2]
+    lo, hi = {"start": (0.0, L / 3), "middle": (L / 3, 2 * L / 3), "end": (2 * L / 3, L + 1)}.get(region, (0.0, L + 1))
+    got = [it for it in items if lo <= (it[1] + it[2]) / 2 < hi]
+    if not got and region == "start":
+        got = items[:1]
+    return got
+
+
+def h_tighten(p, op, ctx, out):
+    region = op.get("param") if op.get("param") in PACE_REGIONS else "all"
+    loosen = op.get("action") in ("dec", "off")
+    k = _num(op.get("value"), 0.25, 3.0, 1.0)
+    pre, post = PACE_KEEP.get(p.get("mode", "free"), PACE_KEEP["free"])
+    src_dur = float(p["source"]["duration"])
+    where = PACE_REGIONS[region]
+    for sq in seqs_for(p, op, ctx):
+        _need_ready_clips(sq)
+        before = seq_len(sq.clips)
+        chosen = [it for it in _region(sequence(sq.clips), region) if not it[0].get("freeze")]
+        n = 0
+        if loosen:
+            # dá mais respiro: começa um pouco antes e termina um pouco depois, sem repetir imagem do vizinho
+            live = [c for c in sq.clips if c.get("enabled", True) and not c.get("freeze")]
+            for c, o0, _o1 in reversed(chosen):
+                i = next(j for j, x in enumerate(live) if x is c)
+                prev_end = live[i - 1]["end"] if i > 0 and live[i - 1]["end"] <= c["start"] else 0.0
+                nxt_start = live[i + 1]["start"] if i + 1 < len(live) and live[i + 1]["start"] >= c["end"] else src_dur
+                a = max(prev_end, 0.0, c["start"] - 0.6 * k)
+                b = min(nxt_start, src_dur, c["end"] + 0.5 * k)
+                L0 = clip_out_length(c)
+                old_start = c["start"]
+                c["start"], c["end"] = round(a, 3), round(b, 3)
+                L1 = clip_out_length(c)
+                if L1 - L0 < 0.05:
+                    continue
+                head = src_to_out_in_clip(c, old_start) or 0.0
+                ripple_insert(sq.owner, o0 + L0, max(0.0, L1 - L0 - head))
+                ripple_insert(sq.owner, o0, head)
+                n += 1
+        else:
+            frac = min(1.0, 0.5 * k)          # 1: metade da sobra; 2: toda a sobra
+            for c, o0, o1 in reversed(chosen):
+                anc = _anchors(p, c)
+                s0, e0 = float(c["start"]), float(c["end"])
+                if anc:
+                    keep_a = max(s0, anc[0] - pre)
+                    keep_b = min(e0, anc[-1] + post)
+                    na = s0 + (keep_a - s0) * frac
+                    nb = e0 - (e0 - keep_b) * frac
+                else:                          # sem lance conhecido: tira das duas pontas
+                    trim = (e0 - s0) * 0.15 * k
+                    na, nb = s0 + trim, e0 - trim
+                min_len = min(e0 - s0, 2.0 if not anc else 1.2)
+                if nb - na < min_len:
+                    mid = (na + nb) / 2
+                    na, nb = max(s0, mid - min_len / 2), min(e0, mid + min_len / 2)
+                oa = src_to_out_in_clip(c, na) or 0.0
+                ob = src_to_out_in_clip(c, nb)
+                ob = (o1 - o0) if ob is None else ob
+                head, tail = oa, (o1 - o0) - ob
+                if head < 0.25 and tail < 0.25:
+                    continue
+                if tail >= 0.25:
+                    c["end"] = round(nb, 3)
+                    ripple(sq.owner, o0 + ob, o1)
+                if head >= 0.25:
+                    c["start"] = round(na, 3)
+                    ripple(sq.owner, o0, o0 + oa)
+                n += 1
+        after = seq_len(sq.clips)
+        if not n or abs(after - before) < 0.2:
+            if loosen:
+                out.done.append(f"{_cap(sq.name)}: não há mais imagem livre em volta dos clipes {where}".rstrip()
+                                + " para dar respiro; tente “deixa mais longo”.")
+            else:
+                out.done.append(f"{_cap(sq.name)}: {where + ' ' if where else ''}os clipes já começam e terminam perto "
+                                "do lance; para cortar mais, tente “mais curto”.")
+            continue
+        out.changed.add(sq.sid)
+        diff = abs(after - before)
+        if loosen:
+            out.done.append(f"{_cap(sq.name)}: mais respiro em {n} clipe(s){' ' + where if where else ''} "
+                            f"(+{fmt_num(diff, 1)} s). Agora tem {fmt_time(after)}.")
+        else:
+            out.done.append(f"{_cap(sq.name)}: tirei {fmt_num(diff, 1)} s de partes paradas{' ' + where if where else ''}"
+                            f" ({n} clipe(s)). Agora tem {fmt_time(after)}.")
+        if sq.short is not None:
+            lo_r, _hi, _ideal = short_rule(get_profile(p.get("mode", "free")), sq.short.get("platform", "tiktok"))
+            if after < lo_r - 0.5:
+                out.done.append(f"Atenção: ficou abaixo dos {fmt_num(lo_r, 0)} s que funcionam nessa plataforma.")
+
+
+def h_style(p, op, ctx, out):
+    key = op.get("param")
+    if key not in STYLES:
+        raise CommandError("Estilos: trailer, dinâmico, limpo, profissional, retrô, sombrio, engraçado, viral.")
+    label, ops = STYLES[key]
+    keep = {k: op[k] for k in ("scope", "platform") if op.get(k)}
+    sub = apply_ops(p, [{**o, **keep} if o["op"] not in ("color", "color_preset", "audio", "end_fade") else dict(o)
+                        for o in ops], ctx)
+    out.done.append(f"Estilo {label}: " + (" ".join(sub.done) if sub.done else "nada a mudar."))
+    out.failed += sub.failed
+    out.jobs += sub.jobs
+    out.client += sub.client
+    out.changed |= sub.changed
+
+
 _HANDLERS: dict[str, Callable] = {
     "undo": h_undo, "redo": h_redo, "duration": h_duration, "mode": h_mode, "color": h_color,
     "color_preset": h_color_preset, "audio": h_audio, "beatsync": h_beatsync, "transition": h_transition,
@@ -1277,7 +1473,7 @@ _HANDLERS: dict[str, Callable] = {
     "text_remove": h_text_remove, "hook": h_hook, "sfx_add": h_sfx_add, "sfx_remove": h_sfx_remove,
     "captions": h_captions, "burn_captions": h_burn_captions, "layout": h_layout,
     "export_settings": h_export_settings, "end_screen": h_end_screen, "shorts_regen": h_shorts_regen,
-    "logo": h_logo, "export": h_export,
+    "logo": h_logo, "export": h_export, "tighten": h_tighten, "style": h_style,
 }
 assert set(_HANDLERS) == set(OPS)
 

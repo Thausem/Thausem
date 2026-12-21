@@ -1,12 +1,14 @@
-"""Comandos em linguagem livre com o Claude (opcional).
+"""Extra opcional e DESLIGADO por padrão: comandos livres com o Claude.
 
-O entendedor local (command_parser.py) cobre os pedidos comuns e funciona sem
-internet. Quando ele não entende tudo e há credenciais da Anthropic na máquina,
-o pedido e um resumo do projeto (duração, clipes, abates, cor, áudio; nunca o
-vídeo) vão para o Claude, que devolve as mesmas operações de commands.py.
+O editor não precisa disto: o entendedor local (command_parser.py) cobre os
+comandos, as reclamações ("tá escuro"), os estilos e os erros de digitação sem
+internet. Só com THAUSEM_AI=on, o pacote de requirements-ai.txt instalado e uma
+credencial da Anthropic, o que o entendedor local não entender vai, com um
+resumo do projeto (duração, clipes, abates, cor, áudio; nunca o vídeo), para o
+Claude, que devolve as mesmas operações de commands.py.
 
 Credenciais, em ordem: `ant auth login` (perfil salvo pelo CLI da Anthropic),
-ANTHROPIC_API_KEY ou ANTHROPIC_AUTH_TOKEN. THAUSEM_AI=off desliga.
+ANTHROPIC_API_KEY ou ANTHROPIC_AUTH_TOKEN.
 """
 
 from __future__ import annotations
@@ -67,12 +69,16 @@ def _has_credentials() -> bool:
         return False
 
 
+def enabled() -> bool:
+    return os.environ.get("THAUSEM_AI", "off").strip().lower() in ("on", "1", "true", "yes", "sim", "auto")
+
+
 def status() -> dict:
     """Para /api/info: se o modo IA pode ser usado e por quê não."""
-    if os.environ.get("THAUSEM_AI", "auto").lower() in ("off", "0", "false", "no", "nao", "não"):
-        return {"available": False, "reason": "desligada (THAUSEM_AI=off)"}
+    if not enabled():
+        return {"available": False, "reason": "desligada (padrão; THAUSEM_AI=on liga)"}
     if _sdk() is None:
-        return {"available": False, "reason": "biblioteca anthropic não instalada"}
+        return {"available": False, "reason": "biblioteca anthropic não instalada (pip install -r requirements-ai.txt)"}
     if not _has_credentials():
         return {"available": False, "reason": "sem credenciais: rode `ant auth login` ou defina ANTHROPIC_API_KEY"}
     if time.time() < _down_until:
@@ -178,7 +184,9 @@ Operações:
 Regras:
 - "mais"/"menos" sem número: action inc/dec com value nulo (o editor usa um passo pequeno). Com número, use set com value.
 - "deixa com X segundos/minutos": duration set com value em segundos. "mais curto": duration dec.
-- Pedidos vagos de estilo viram ajustes concretos: "mais cinematográfico" = color_preset punchy + end_fade; "som mais limpo" = audio voice_enhance inc + audio compressor inc; "mais dinâmico" = transition flash + slowmo nos kills.
+- Pedidos vagos de estilo viram a operação style (param trailer|dynamic|calm|pro|retro|dark|funny|viral): "mais cinematográfico" = style trailer; "mais dinâmico" = style dynamic; "som mais limpo" = audio voice_enhance inc + audio compressor inc.
+- Ritmo: "o meio tá arrastado" = tighten param middle; "tira as partes paradas" = tighten param all value 2; "tá muito corrido" = tighten action dec.
+- Reclamações pedem o contrário do problema: "tá escuro" = color brightness inc; "a voz tá baixa" = audio voice_volume inc; "a música tá alta" = audio music_volume dec.
 - Para o vídeo principal ficar no padrão do YouTube use scope main; para "os cortes", "os verticais", "o tiktok" etc., use scope shorts e platform quando a rede for citada.
 - Legendas em português: op captions com text "pt". "Grava a legenda no vídeo" = burn_captions on.
 - Não invente operações para o que o editor não faz (por exemplo, trocar o jogo do vídeo, baixar música, publicar nas redes). Nesse caso explique em reply e devolva ops vazia.

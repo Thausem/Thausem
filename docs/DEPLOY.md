@@ -98,19 +98,26 @@ docker compose build --build-arg WITH_CAPTIONS=0
 O padrão é o modelo `small`, o mínimo recomendado para português. As
 legendas em PT-BR vêm marcadas ao criar cada projeto.
 
-### Comandos livres com a IA (opcional)
+### Comandos e pedido inicial
 
-A barra de comandos funciona sem internet para os pedidos comuns. Para
-entender pedidos livres, coloque uma chave da API da Anthropic no `.env` e
-reinicie:
+A barra de comandos e o pedido inicial funcionam **sem IA e sem internet**: o
+próprio servidor entende os pedidos em português, inclusive reclamações ("tá
+escuro"), estilos ("estilo trailer") e erros de digitação. Não há nada para
+configurar.
+
+**Extra opcional (desligado por padrão):** mandar ao Claude o que o editor não
+entender. Para ligar, construa a imagem com o pacote e defina a chave:
 
 ```bash
+# .env
+THAUSEM_AI=on
 ANTHROPIC_API_KEY=sk-ant-...
-docker compose up -d
+# construir com o pacote do Claude
+docker compose build --build-arg WITH_AI=1 && docker compose up -d
 ```
 
 Só o texto do comando e um resumo do projeto vão para a Anthropic, nunca o
-vídeo. `THAUSEM_AI=off` desliga a IA mesmo com a chave no `.env`.
+vídeo.
 
 ## 6. Backup
 

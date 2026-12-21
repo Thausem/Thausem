@@ -158,6 +158,10 @@ input[type=checkbox] { accent-color: var(--accent); }
 .cmd-reply .fail { color: #ffb4b4; }
 .cmd-reply .meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
 .cmd-reply .x { position: absolute; top: 2px; right: 2px; }
+.cmd-sugg { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--muted); }
+.cmd-sugg button { background: var(--bg2); border: 1px solid var(--accent); color: var(--text); border-radius: 12px;
+  padding: 1px 9px; font-size: 12px; cursor: pointer; }
+.cmd-sugg button:hover { background: var(--accent); color: #fff; }
 .cmd-chips { display: flex; gap: 5px; flex-wrap: wrap; padding-bottom: 6px; }
 .cmd-chips button { flex: none; white-space: nowrap; background: var(--bg3); border: 1px solid var(--line); color: var(--muted); border-radius: 12px; padding: 2px 9px;
   font-size: 11px; cursor: pointer; }
@@ -297,3 +301,26 @@ input[type=color] { width: 100%; height: 28px; padding: 1px; background: var(--b
   .panel { grid-row: 3; grid-column: 1; max-height: 80vh; }
   .viewer-col { border-right: 0; }
 }
+
+/* pedido inicial ("o que você espera do vídeo?") */
+.brief { margin: 14px 0 4px; display: flex; flex-direction: column; gap: 6px; }
+.brief label { display: flex; flex-direction: column; gap: 2px; }
+.brief textarea, .brief-edit textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 64px;
+  background: var(--bg3); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  font: inherit; font-size: 14px; line-height: 1.4; }
+.brief textarea:focus, .brief-edit textarea:focus { outline: none; border-color: var(--accent); }
+.brief-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.brief-chips button { background: var(--bg3); border: 1px dashed var(--line); color: var(--muted); border-radius: 12px;
+  padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.brief-chips button:hover { color: var(--text); border-color: var(--accent); }
+.brief-out { font-size: 13px; line-height: 1.45; background: var(--bg3); border-left: 3px solid var(--accent);
+  border-radius: 6px; padding: 6px 10px; }
+.brief-out ul { margin: 2px 0; padding-left: 18px; }
+.brief-out .ok li::marker { content: "✓  "; color: var(--accent); }
+.brief-out .note { color: #ffd88a; margin-top: 3px; }
+.brief-out .fail { color: #ffb4b4; margin-top: 3px; }
+.brief-out .muted { margin-top: 3px; }
+.from-brief { box-shadow: 0 0 0 2px var(--accent) inset; }
+.brief-edit { margin-bottom: 8px; }
+.brief-edit summary { cursor: pointer; font-weight: 600; }
+.brief-edit .row { margin-top: 6px; }
