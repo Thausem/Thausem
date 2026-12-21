@@ -1,0 +1,36 @@
+# docker compose up -d --build
+# Sobe o editor e um Caddy na frente (HTTPS automático com Let's Encrypt).
+services:
+  thausem:
+    build: .
+    image: thausem-editor:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - thausem-data:/data
+      # modelos de fala das legendas (baixados no 1º uso; ficam entre atualizações)
+      - whisper-models:/opt/whisper
+    expose:
+      - "8765"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - thausem
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      THAUSEM_DOMAIN: ${THAUSEM_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  thausem-data:
+  whisper-models:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,23 @@
+# Proxy reverso com HTTPS automático. O domínio vem de THAUSEM_DOMAIN.
+{$THAUSEM_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# O vídeo sobe em partes de 8 MB; música (até 300 MB) e LUT sobem inteiras.
+	request_body {
+		max_size 320MB
+	}
+
+	reverse_proxy thausem:8765 {
+		flush_interval -1
+		transport http {
+			read_timeout 15m
+			write_timeout 15m
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Frame-Options "DENY"
+		-Server
+	}
+}

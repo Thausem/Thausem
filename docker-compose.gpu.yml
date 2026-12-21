@@ -1,0 +1,13 @@
+# Exportação com NVENC numa placa NVIDIA (precisa do NVIDIA Container Toolkit):
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+services:
+  thausem:
+    environment:
+      THAUSEM_ENCODER: auto
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, video, compute, utility]

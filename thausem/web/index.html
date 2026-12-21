@@ -3,60 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111317">
   <title>Thausem Editor</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="cc" color-interpolation-filters="sRGB">
+    <feColorMatrix id="ccLuma" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
+    <feComponentTransfer id="ccGamma"><feFuncR type="gamma"/><feFuncG type="gamma"/><feFuncB type="gamma"/></feComponentTransfer>
+    <feColorMatrix id="ccSat" type="saturate" values="1"/>
+    <feColorMatrix id="ccTemp" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0"/>
+  </filter>
+</svg>
+
 <header class="topbar">
   <div class="brand"><span class="logo">▶</span> Thausem <small>Editor</small></div>
-  <div class="proj-name" id="projName"></div>
+  <input class="proj-name hidden" id="projName" type="text" title="Nome do projeto" maxlength="120">
+  <span class="spacer"></span>
   <div class="top-controls hidden" id="topControls">
-    <div class="seg" id="modeSeg"></div>
-    <label class="dur">Duração final
-      <input type="text" id="targetInput" value="10:00" title="mm:ss">
-    </label>
-    <button class="btn primary" id="btnAuto" title="Refaz a pré-edição automática (substitui os cortes atuais)">⚡ Pré-editar</button>
-    <button class="btn" id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
-    <button class="btn" id="btnRedo" title="Refazer (Ctrl+Shift+Z)">↷</button>
-    <button class="btn" id="btnHome" title="Projetos">☰</button>
+    <div class="seg" id="modeSeg" title="Modo de edição"></div>
+    <select id="fmtSel" title="Formato do vídeo principal"></select>
+    <label class="dur" title="Duração do vídeo principal (mm:ss)">Duração <input type="text" id="targetInput" value="10:00"></label>
+    <button class="btn primary" id="btnAuto" title="Refaz a pré-edição automática com o modo, formato e duração escolhidos">⚡ Pré-editar</button>
+    <button class="btn icon" id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
+    <button class="btn icon" id="btnRedo" title="Refazer (Ctrl+Shift+Z)">↷</button>
+    <button class="btn icon" id="btnHome" title="Projetos">☰</button>
   </div>
+  <button class="btn small hidden" id="btnLogout" title="Sair">Sair</button>
 </header>
 
-<!-- Tela inicial -->
-<section id="home" class="home">
+<section id="login" class="login hidden">
+  <form class="home-card login-card" id="loginForm">
+    <h1>Entrar</h1>
+    <p class="muted">Este editor está protegido por senha.</p>
+    <input type="password" id="loginPass" placeholder="Senha" autocomplete="current-password" required>
+    <button class="btn primary big" type="submit">Entrar</button>
+  </form>
+</section>
+
+<section id="home" class="home hidden">
   <div class="home-card">
     <h1>Novo projeto</h1>
-    <p class="muted">Solte a gameplay, escolha o modo e a duração. O editor analisa imagem e áudio, corta as melhores partes,
-      corrige cor e som e já monta os cortes verticais para TikTok, Reels e Shorts. Tudo continua editável.</p>
+    <p class="muted">Envie a gameplay, escolha o jogo, o formato e a duração. O editor analisa imagem e áudio, corta
+      as melhores partes, corrige cor e som e já monta os cortes verticais para TikTok, Reels e Shorts.
+      Tudo o que for automático continua editável.</p>
     <div class="drop" id="drop">
-      <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.avi,.flv">
-      <div class="drop-inner"><b>Arraste o vídeo aqui</b><span>ou clique para escolher</span><em id="fileName"></em></div>
+      <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.avi,.flv,.ts,.m2ts,.wmv">
+      <div class="drop-inner"><b>Arraste o vídeo aqui</b><span>ou clique para escolher (MP4, MKV, MOV…)</span><em id="fileName"></em></div>
     </div>
-    <details class="pathbox"><summary>…ou usar um arquivo pelo caminho (sem copiar)</summary>
+    <details class="pathbox hidden" id="pathBox"><summary>…ou abrir um arquivo pelo caminho no servidor</summary>
       <input type="text" id="pathInput" placeholder="/caminho/para/gameplay.mp4">
     </details>
     <div class="mode-cards" id="modeCards"></div>
+    <div class="fmt-cards" id="fmtCards"></div>
     <div class="row">
-      <label>Duração do vídeo final <input type="text" id="newTarget" value="10:00"></label>
-      <label>Cortes por plataforma <input type="number" id="newShorts" value="3" min="0" max="8"></label>
-      <button class="btn primary big" id="btnCreate">Criar e pré-editar</button>
+      <label>Duração do vídeo principal <input type="text" id="newTarget" value="10:00" title="mm:ss"></label>
+      <label>Cortes verticais por plataforma <input type="number" id="newShorts" value="3" min="0" max="8"></label>
+      <label class="check"><input type="checkbox" id="newTiktok60"> Compilado TikTok de 1 min+ (monetização)</label>
     </div>
-    <div class="upload-bar hidden" id="uploadBar"><div></div><span></span></div>
+    <div class="row end"><button class="btn primary big" id="btnCreate">Enviar e pré-editar</button></div>
+    <div class="upload hidden" id="upload">
+      <div class="upload-bar"><div id="upBar"></div><span id="upMsg"></span></div>
+      <button class="btn small" id="btnUpCancel">Cancelar</button>
+    </div>
   </div>
   <div class="home-card recent">
-    <h2>Projetos recentes</h2>
+    <h2>Projetos</h2>
     <div id="recentList" class="recent-list"><p class="muted">Nenhum projeto ainda.</p></div>
+    <p class="muted small" id="serverInfo"></p>
   </div>
 </section>
 
-<!-- Editor -->
 <section id="editor" class="editor hidden">
   <div class="viewer-col">
     <div class="viewer" id="viewer">
       <canvas id="screen"></canvas>
+      <img id="exact" class="exact hidden" alt="Quadro exato do render">
       <video id="video" preload="auto" playsinline></video>
-      <audio id="music" preload="auto" loop></audio>
-      <div class="busy hidden" id="busy"><div class="spinner"></div><b id="busyMsg">Analisando…</b><div class="bar"><div id="busyBar"></div></div></div>
+      <audio id="music" preload="auto"></audio>
+      <div class="busy hidden" id="busy"><div class="spinner"></div><b id="busyMsg">Analisando…</b><div class="bar"><div id="busyBar"></div></div><small class="muted" id="busyHint"></small></div>
     </div>
     <div class="transport">
       <div class="seg small" id="playMode">
@@ -68,7 +96,9 @@
       <button class="btn icon" id="btnNext" title="Próximo clipe">⏭</button>
       <span class="tc" id="tc">00:00.0</span>
       <span class="spacer"></span>
+      <button class="btn small" id="btnExact" title="Mostra o quadro exatamente como será exportado (E)">Quadro exato</button>
       <button class="btn small" id="btnCompare" title="Segure para ver sem correção de cor">Antes/Depois</button>
+      <button class="btn small on" id="btnSafe" title="Mostra as áreas cobertas pela interface do app nos verticais">Área segura</button>
       <span class="outlen" id="outLen"></span>
     </div>
   </div>
@@ -78,69 +108,26 @@
       <button data-tab="clips" class="on">Cortes</button>
       <button data-tab="color">Cor</button>
       <button data-tab="audio">Áudio</button>
-      <button data-tab="shorts">Shorts</button>
+      <button data-tab="shorts">Verticais</button>
+      <button data-tab="captions">Legendas</button>
+      <button data-tab="publish">Publicar</button>
       <button data-tab="export">Exportar</button>
     </nav>
-    <div class="tab on" id="tab-clips">
-      <div class="seq-title" id="seqTitle"></div>
-      <div class="hint">Arraste as bordas dos clipes na timeline para ajustar. Arraste a lista para reordenar.</div>
-      <div id="clipList" class="clip-list"></div>
-      <div class="row gap">
-        <button class="btn small" id="btnAddClip">+ Clipe no cursor (A)</button>
-        <button class="btn small" id="btnSplit">Dividir (S)</button>
-        <button class="btn small" id="btnSort">Ordenar por tempo</button>
-      </div>
-    </div>
-    <div class="tab" id="tab-color">
-      <div class="row gap">
-        <button class="btn small" data-color="auto">Auto + look do modo</button>
-        <button class="btn small" data-color="autoonly">Só correção auto</button>
-        <button class="btn small" data-color="neutral">Neutro</button>
-      </div>
-      <div id="colorSliders" class="sliders"></div>
-      <p class="hint">A prévia é aproximada; o render usa os filtros do FFmpeg (eq, vibrance, colorbalance, unsharp).</p>
-    </div>
-    <div class="tab" id="tab-audio">
-      <div id="audioSliders" class="sliders"></div>
-      <div class="music-box">
-        <b>Música de fundo</b>
-        <div id="musicName" class="muted">Nenhuma</div>
-        <div class="row gap">
-          <label class="btn small file">Escolher…<input type="file" id="musicInput" accept="audio/*"></label>
-          <button class="btn small" id="btnMusicDel">Remover</button>
-        </div>
-        <p class="hint">Com "ducking", a música abaixa sozinha quando o jogo fica alto (tiros, lutas).</p>
-      </div>
-    </div>
-    <div class="tab" id="tab-shorts">
-      <div class="row gap">
-        <button class="btn small" id="btnMain">← Voltar ao vídeo principal</button>
-        <button class="btn small" id="btnRegenShorts">Gerar cortes novamente</button>
-      </div>
-      <div id="shortsList"></div>
-    </div>
-    <div class="tab" id="tab-export">
-      <div class="sliders">
-        <label>Resolução (vídeo principal)
-          <select id="expRes"><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p (YouTube dá mais bitrate)</option><option value="2160">4K</option></select></label>
-        <label>Quadros por segundo
-          <select id="expFps"><option value="0">Igual à gravação (máx. 60)</option><option value="30">30</option><option value="60">60</option></select></label>
-        <label>Qualidade
-          <select id="expQ"><option value="rapida">Rápida</option><option value="alta">Alta</option><option value="maxima">Máxima (lenta)</option></select></label>
-      </div>
-      <div id="expTargets" class="exp-targets"></div>
-      <button class="btn primary" id="btnRender">Renderizar selecionados</button>
-      <div class="job hidden" id="job"><div class="bar"><div id="jobBar"></div></div><span id="jobMsg"></span></div>
-      <h3>Arquivos gerados</h3>
-      <div id="outputs" class="outputs"><p class="muted">Nada renderizado ainda.</p></div>
-    </div>
+    <div class="tab on" id="tab-clips"></div>
+    <div class="tab" id="tab-color"></div>
+    <div class="tab" id="tab-audio"></div>
+    <div class="tab" id="tab-shorts"></div>
+    <div class="tab" id="tab-captions"></div>
+    <div class="tab" id="tab-publish"></div>
+    <div class="tab" id="tab-export"></div>
   </aside>
 
   <div class="timeline-wrap">
     <div class="tl-toolbar">
       <span class="seq-badge" id="seqBadge">Vídeo principal</span>
-      <span class="muted small">Duplo clique: novo clipe · Roda: zoom · Shift+roda: rolar · I/O: entrada/saída · Del: remover</span>
+      <span class="muted small hide-sm">Duplo clique: novo clipe · Arraste as bordas · M: marcador · S: dividir · Roda: zoom</span>
       <span class="spacer"></span>
+      <label class="small check"><input type="checkbox" id="snapChk" checked> Ímã</label>
       <label class="small">Zoom <input type="range" id="tlZoom" min="0" max="100" value="0"></label>
     </div>
     <canvas id="timeline"></canvas>
@@ -149,6 +136,6 @@
 </section>
 
 <div class="toast hidden" id="toast"></div>
-<script src="app.js"></script>
+<script src="/static/app.js"></script>
 </body>
 </html>

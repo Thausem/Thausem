@@ -1,112 +1,217 @@
 # Thausem Editor
 
-Editor de vídeo local para gameplay com **pré-edição automática** em três
-modos:
+Editor de vídeo **web** para gameplay, com **pré-edição automática** em três
+modos e tudo corrigível à mão. Roda num servidor (Docker, com HTTPS e senha)
+ou no próprio PC, e abre no navegador.
 
-| Modo | O que prioriza |
-|---|---|
-| **Livre** | qualquer vídeo: volume, transientes, movimento e trocas de cena |
-| **League of Legends** | teamfights e abates (anúncios no banner central, kill feed, picos de áudio); corta a tela cinza da morte |
-| **Counter-Strike 2** | abates (entradas novas e borda vermelha no kill feed), tiros e flicks; zoom de impacto e câmera lenta |
+| Modo | O que prioriza | Formatos do vídeo longo (padrão de sucesso) |
+|---|---|---|
+| **Livre** | qualquer vídeo: volume, transientes, movimento, trocas de cena | Melhores momentos 5–12 min · Montagem 1–3 min · Resumo 15–25 min |
+| **League of Legends** | teamfights e abates (banner de anúncio, kill feed), contexto antes da luta, corta a tela cinza da morte | **Highlights 8–12 min** · Montagem 3–8 min · Partida resumida 15–25 min |
+| **Counter-Strike 2** | seus abates (borda vermelha no kill feed), 2K/3K/4K/ACE por round, tiros e flicks | **Frag movie 1–3 min** · Highlights 6–12 min · Partida resumida 15–25 min |
 
-Você envia a gameplay, escolhe o modo e a duração final, e o editor:
+Os cortes verticais (9:16, 1080×1920) saem na faixa de duração que funciona
+para cada jogo em cada plataforma:
 
-1. **Analisa** imagem e áudio (FFmpeg + NumPy, sem GPU).
-2. **Corta** as melhores partes até a duração escolhida, com uma abertura de
-   gancho para o YouTube.
-3. **Corrige a cor** (correção automática medida no vídeo + look do modo).
-4. **Trata o áudio**: compressor, passa-alta, música opcional com *ducking* e
-   normalização para **-14 LUFS**.
-5. **Gera os cortes verticais 9:16** para **TikTok**, **Instagram Reels** e
-   **YouTube Shorts**, cada um na faixa de duração da plataforma, com texto de
-   gancho, recorte central ou fundo desfocado, e final seco para loop.
+| Corte | Livre | LoL | CS2 |
+|---|---|---|---|
+| TikTok | 15–34 s | 20–45 s | 15–35 s |
+| Instagram Reels | 12–30 s | 15–35 s | 12–30 s |
+| YouTube Shorts | 20–50 s | 20–55 s | 15–45 s |
+| TikTok 1 min+ (Recompensas, opcional) | 61–90 s | 61–90 s | 61–90 s |
 
-Tudo o que é feito automaticamente pode ser **corrigido à mão**: arrastar as
-bordas dos clipes na timeline, reordenar, ligar/desligar, dividir, mudar
-velocidade e zoom, ajustar a cor e o áudio, editar o texto e o enquadramento
-dos cortes. Também dá para desfazer e refazer (Ctrl+Z / Ctrl+Shift+Z).
+A pesquisa por trás desses números e de cada decisão está em
+[`docs/ANALISE.md`](docs/ANALISE.md). Como colocar no ar está em
+[`docs/DEPLOY.md`](docs/DEPLOY.md).
 
-A análise de por que cada decisão foi tomada (DaVinci Resolve, o que funciona
-em edições de LoL/CS2 e os algoritmos das plataformas) está em
-[`docs/ANALISE.md`](docs/ANALISE.md).
+## O que a pré-edição faz
 
-## Instalação
+Você envia a gameplay, escolhe o modo, o formato e a duração final. O editor:
 
-Requisitos: **Python 3.10+** e **FFmpeg** (com `ffmpeg` e `ffprobe` no PATH).
+1. **Analisa** imagem e áudio na CPU (FFmpeg + NumPy): volume, transientes,
+   movimento, trocas de cena, brilho e saturação, e as áreas do HUD em
+   resolução maior.
+   - **CS2:** cada entrada nova no kill feed é um abate, e a borda vermelha diz
+     que o abate é seu. Os abates viram rounds (no máximo 5 por round).
+   - **LoL:** banner de anúncio (Double Kill, Ace...) e kill feed. A tela cinza
+     da morte é marcada e fica fora do corte.
+2. **Corta** os melhores lances até a duração pedida (±0,1 s):
+   - o vídeo longo abre com o melhor lance (gancho), e a montagem e o frag
+     movie crescem até o melhor lance no final;
+   - entre abates perto, o trecho é acelerado; entre abates longe, há corte
+     seco;
+   - as bordas não ficam em tempo morto e o corte cai no vale do áudio.
+3. **Efeitos nos melhores lances:** câmera lenta com rampa suave e zoom de
+   impacto, com whoosh e impacto sintetizados.
+4. **Corrige a cor:** níveis, gama, contraste e saturação medidos no vídeo,
+   depois o look do modo (LoL mais saturado, CS2 com mais contraste e
+   nitidez). HDR é convertido para BT.709. Dá para usar LUT `.cube`.
+5. **Trata o áudio:**
+   - **jogo:** passa-alta e compressor;
+   - **voz** (faixa do microfone do OBS): redução de ruído, de-esser, presença
+     e compressor;
+   - **faixas:** detecta microfone gravado num canal só e faixa duplicada.
+   - **música:** opcional, com BPM, *drop*, cortes na batida e ducking;
+   - **final:** -14 LUFS com pico verdadeiro ≤ -1 dBTP, medido no arquivo.
+6. **Monta os cortes verticais:**
+   - enquadramento recortado, inteiro com fundo desfocado, ou facecam em cima;
+   - gancho escrito nos primeiros 2,5 s e legenda palavra a palavra;
+   - contador 2K/3K/ACE e kill feed visível no CS2;
+   - área segura de cada app respeitada e final seco para o loop.
+7. **Prepara a publicação:**
+   - títulos e descrição;
+   - capítulos válidos para o YouTube;
+   - hashtags (3 acima do título, nunca mais de 15);
+   - thumbnails 1280×720 e legendas `.srt`.
+
+Tudo pode ser **corrigido à mão**:
+- **clipes:** arrastar as bordas, reordenar, dividir, ligar e desligar;
+- **efeitos:** velocidade, rampa e zoom;
+- **cor e áudio:** com prévia ao vivo;
+- **cortes verticais:** texto e enquadramento de cada um;
+- **legendas:** editar as palavras.
+
+Desfazer/refazer vale para tudo, inclusive para "Pré-editar" de novo.
+
+## Rodar
+
+### No servidor (recomendado: Docker + HTTPS)
+
+```bash
+cp .env.example .env        # defina THAUSEM_PASSWORD e THAUSEM_DOMAIN
+docker compose up -d --build
+```
+
+Abra `https://SEU_DOMINIO`. O Caddy pega o certificado sozinho. Detalhes,
+GPU NVIDIA, nginx e backup em [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
+### No próprio PC
+
+Requisitos: **Python 3.10+** e **FFmpeg 6+** (`ffmpeg` e `ffprobe` no PATH).
 
 ```bash
 # FFmpeg: Windows -> winget install Gyan.FFmpeg | macOS -> brew install ffmpeg | Linux -> apt install ffmpeg
 pip install -r requirements.txt
+pip install -r requirements-captions.txt   # opcional: legendas automáticas
 python run.py
 ```
 
 O navegador abre em `http://127.0.0.1:8765`. Os projetos ficam em
-`./workspace` (mude com a variável `THAUSEM_WORKSPACE`).
+`./workspace` (mude com `THAUSEM_WORKSPACE`).
 
 ## Uso
 
-1. **Novo projeto**: arraste o vídeo (ou informe o caminho, para não copiar
-   arquivos grandes), escolha o modo, a duração final (`mm:ss`) e quantos
-   cortes por plataforma você quer.
-2. Aguarde a análise. Uma partida de 30 min leva poucos minutos na CPU.
-3. **Revise**:
-   * a **curva laranja** na timeline mostra a intensidade, e os pontos brancos
-     são os picos detectados;
-   * azul = destaque, roxo = abertura (gancho), vermelho = câmera lenta/zoom;
-   * **Editado/Original** alterna entre tocar só os cortes ou o vídeo bruto;
-   * segure **Antes/Depois** para comparar a cor.
-4. Na aba **Shorts**, clique em *Editar* em um corte: a prévia passa para 9:16 e
-   a timeline mostra só os clipes daquele corte.
-5. Para recalcular tudo com outro modo ou outra duração, use **⚡ Pré-editar**.
-6. Em **Exportar**, escolha resolução, fps e qualidade e marque o que quer
-   renderizar.
+1. **Novo projeto:**
+   - arraste o vídeo (o envio é em partes e continua de onde parou se a
+     conexão cair);
+   - escolha o modo, o formato (a duração ideal já vem preenchida) e quantos
+     cortes por plataforma você quer.
+2. **Revise na timeline:**
+   - **o que aparece:** miniaturas, forma de onda, curva de intensidade, abates
+     (os seus em vermelho) e tempo morto sombreado;
+   - **os clipes:** azul = destaque, roxo = gancho, vermelho = câmera lenta/zoom;
+   - **comparar a cor:** segure **C** para ver antes e depois;
+   - **quadro exato:** **E** mostra o quadro como vai sair no render.
+3. **Cortes:**
+   - selecione um corte vertical na lista e a prévia vira 9:16;
+   - a timeline passa a mostrar só aquele corte.
+4. **Pré-editar:** refaz tudo com outro modo ou outra duração. Música, faixas e
+   marcadores (**M**) são mantidos, e os marcadores entram sempre no corte.
+5. **Legendas:** gera as legendas da fala (cortes e vídeo principal) e deixa
+   editar o texto.
+6. **Publicar:** títulos, descrição com capítulos, hashtags e thumbnails.
+7. **Exportar:** fila de exportação com progresso e cancelamento. Cada arquivo
+   mostra o loudness e o pico medidos.
 
 ### Atalhos
 
 | Tecla | Ação |
 |---|---|
-| Espaço | play/pause |
-| S | dividir o clipe no cursor |
-| A | novo clipe no cursor |
-| I / O | definir entrada / saída do clipe selecionado |
-| Delete | remover o clipe selecionado |
+| Espaço | tocar / pausar |
 | ← / → | 1 quadro (Shift: 1 s) |
-| J / L | -5 s / +5 s |
-| Ctrl+Z / Ctrl+Shift+Z | desfazer / refazer |
+| Home | início |
+| J / L | clipe anterior / próximo |
+| S | dividir o clipe no cursor |
+| M | marcador (o momento entra sempre na pré-edição) |
+| E | quadro exato do render |
+| C (segurar) | comparar com a cor original |
+| D | ligar/desligar o clipe selecionado |
+| Delete | remover o clipe selecionado |
+| Ctrl+Z / Ctrl+Shift+Z (ou Ctrl+Y) | desfazer / refazer |
 | Roda do mouse na timeline | zoom (Shift: rolar) |
-| Duplo clique na timeline | novo clipe |
+| Duplo clique na timeline | novo clipe (no ruler: apaga o marcador) |
+
+## Configuração
+
+Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `THAUSEM_PASSWORD` | vazio | senha de acesso (**obrigatória na internet**); vazio = sem login |
+| `THAUSEM_WORKSPACE` | `./workspace` (`/data` no Docker) | onde ficam projetos, envios e cache |
+| `THAUSEM_TRUST_PROXY` | `0` | `1` atrás do Caddy/nginx (IP e HTTPS vêm do proxy) |
+| `THAUSEM_MAX_UPLOAD_GB` | `20` | tamanho máximo de um vídeo |
+| `THAUSEM_PROJECT_TTL_DAYS` | `0` | apaga projetos parados há mais de N dias (0 = nunca) |
+| `THAUSEM_ENCODER` | `auto` | `auto` testa NVENC/QSV/VideoToolbox; ou `libx264`, `h264_nvenc`... |
+| `THAUSEM_RENDER_WORKERS` | `1` | exportações ao mesmo tempo |
+| `THAUSEM_ANALYSIS_WORKERS` | `1` | análises ao mesmo tempo |
+| `THAUSEM_WHISPER_MODEL` | `base` | modelo das legendas: `tiny`, `base`, `small`, `medium`, `large-v3` |
+| `THAUSEM_WHISPER_DEVICE` | `auto` | `cpu`, `cuda` ou `auto` |
+| `THAUSEM_WHISPER_DIR` | `cache/whisper` | onde os modelos de fala ficam guardados |
+| `THAUSEM_PROXY_HEIGHT` | `540` | altura do vídeo leve usado na prévia |
+| `THAUSEM_ALWAYS_PROXY` | `1` | sempre gera o vídeo leve da prévia (recomendado na web) |
+| `THAUSEM_ALLOW_LOCAL_PATHS` | `0` | `1` permite abrir arquivo pelo caminho no servidor (**só uso local**) |
+| `THAUSEM_HOST` / `THAUSEM_PORT` | `127.0.0.1` / `8765` | onde o `run.py` escuta |
 
 ## Estrutura
 
 ```
-run.py                  inicia o servidor local e abre o navegador
+run.py                  inicia o servidor (uvicorn)
 thausem/
-  profiles.py           modos (pesos, regiões do HUD, ritmo, cor, áudio) e plataformas
-  media.py              ffprobe/ffmpeg: leitura de áudio e quadros, proxy, fontes
-  analysis.py           sinais por janela de 0,25 s e curva de intensidade por modo
-  autoedit.py           picos → momentos → seleção para a duração → cortes 9:16
-  render.py             render em 2 etapas (segmentos + concatenação/áudio global)
-  server.py             API FastAPI + arquivos da interface
-  web/                  interface (HTML/CSS/JS puro)
-tests/                  vídeo sintético com abates em tempos conhecidos + testes
-docs/ANALISE.md         análise e justificativas
+  config.py             configuração por variáveis de ambiente
+  profiles.py           modos, formatos e durações, regiões do HUD, cor, áudio, plataformas
+  media.py              ffprobe/ffmpeg: faixas, áudio, quadros, proxy, miniaturas, encoder
+  analysis.py           sinais por janela de 0,25 s, abates no kill feed, tempo morto
+  autoedit.py           eventos -> rounds/lutas -> partes -> seleção -> efeitos -> cortes 9:16
+  retime.py             velocidade com rampas e mapa origem -> saída
+  render.py             render em segmentos + mixagem/loudness, quadro exato
+  overlay.py            textos em ASS: gancho, legenda palavra a palavra, contador de abates
+  captions.py           legendas com faster-whisper (opcional)
+  beats.py              BPM, batidas, drop e cortes na batida
+  sfx.py                whoosh e impacto sintetizados
+  publish.py            títulos, capítulos, hashtags, thumbnails
+  server.py             API FastAPI, fila de tarefas, login, envio em partes
+  web/                  interface (HTML/CSS/JS puro, sem build)
+  assets/fonts/         fonte Anton (OFL) para os textos
+tests/                  vídeos sintéticos com abates em tempos conhecidos + testes
+deploy/                 Caddyfile e nginx.conf
+Dockerfile, docker-compose.yml, docker-compose.gpu.yml
 ```
 
 ## Testes
 
 ```bash
-pip install pytest httpx
-python -m pytest -q tests
+pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
-Os testes geram um vídeo "tipo CS2" com abates em tempos conhecidos e
-verificam que cada abate é detectado, que a duração final bate com o alvo em
-todos os modos, que os cortes respeitam a faixa de cada plataforma e que o
-render 16:9 e 9:16 sai com o tamanho e a duração corretos.
+Os 69 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
+verificam:
+- **detecção:** cada abate é detectado, com 2K/3K e no máximo 5 por round;
+- **duração:** bate com o pedido (±0,15 s) em todos os modos, inclusive perto
+  da duração do vídeo;
+- **cortes verticais:** ficam na faixa de cada plataforma e de cada jogo;
+- **tela cinza do LoL:** fica de fora;
+- **render:** sai com o tamanho, a duração, BT.709, -14 LUFS e ≤ -1 dBTP
+  certos;
+- **API:** login, envio com retomada, edição, exportação e download.
+
+O GitHub Actions roda os testes e monta a imagem Docker a cada push.
 
 ## Personalização
 
-As regiões do HUD (kill feed etc.) estão em `thausem/profiles.py` em
-coordenadas normalizadas (0–1). Se você joga com HUD reduzido ou em
-*ultrawide*, ajuste ali. Os pesos dos sinais, o pré-roll/pós-roll, a câmera
-lenta, o zoom e o look de cor também ficam nesse arquivo.
+As regiões do HUD (kill feed, banner) estão em `thausem/profiles.py` em
+coordenadas 0–1 de uma tela 16:9, presas à borda (o editor recalcula para
+ultrawide). Se você joga com HUD reduzido ou escala diferente, ajuste ali. Os
+pesos dos sinais, o contexto antes/depois, a câmera lenta, o zoom, as durações
+e o look de cor também ficam nesse arquivo.

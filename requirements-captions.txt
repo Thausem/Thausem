@@ -1,0 +1,2 @@
+# Legendas automáticas (opcional): transcrição da fala palavra a palavra.
+faster-whisper>=1.0,<2

@@ -1,178 +1,321 @@
-# Análise: DaVinci Resolve, edições de LoL/CS2 e os algoritmos das plataformas
+# Análise: DaVinci Resolve, o que faz sucesso em LoL e CS2, e as decisões do editor
 
-Este documento explica as decisões por trás do Thausem Editor: o que foi
-aproveitado do DaVinci Resolve, o que costuma dar certo em vídeos de League
-of Legends e Counter-Strike 2 e como cada ponto virou uma função do editor.
+Este documento explica as decisões do Thausem Editor:
+- o que dá para aproveitar do DaVinci Resolve;
+- o que os algoritmos do YouTube, do TikTok e do Instagram recompensam;
+- quais durações fazem sucesso em cada jogo;
+- o que um editor profissional ajusta antes de postar, e como cada ponto virou
+  uma função do editor.
+
+A última parte conta o que a revisão da primeira versão encontrou e corrigiu.
+
+> As plataformas **não publicam** os pesos dos seus algoritmos. O que está aqui
+> vem de declarações públicas, das páginas de ajuda oficiais e de estudos de
+> terceiros (fontes no fim). São boas práticas, não garantias, e por isso todo
+> valor gerado pelo editor pode ser mudado à mão.
 
 ---
 
-## 1. DaVinci Resolve: o que dá para (e o que não dá para) aproveitar
+## 1. DaVinci Resolve
 
-### 1.1 Um esclarecimento importante: o Resolve não é open source
+### 1.1 O Resolve não é open source
 
 O DaVinci Resolve é **software proprietário** da Blackmagic Design. A versão
-gratuita é *freeware* (grátis para usar), mas o código-fonte **não é
-público**. Não existe uma "base de código" do Resolve para estudar, fazer fork
-ou reaproveitar. O que dá para analisar é:
+gratuita é *freeware*: grátis para usar, mas o código-fonte **não é público**,
+então não existe uma base de código para estudar ou reaproveitar. Dá para
+analisar a arquitetura de produto, o pipeline de cor e de áudio que ele expõe
+e a API de scripts (`DaVinciResolveScript`), que tem restrições na versão
+gratuita.
 
-* a **arquitetura de produto** (como o fluxo de trabalho é organizado);
-* o **pipeline de cor e de áudio** que ele expõe ao usuário;
-* a **API de scripting** (Python/Lua, módulo `DaVinciResolveScript`), que
-  automatiza projetos, timelines e renderização. O acesso por scripts externos
-  tem restrições na versão gratuita, que mudam conforme a versão.
+Por isso o Thausem usa o **FFmpeg**, que é open source. É o mesmo motor de
+editores livres como Kdenlive (via MLT), Shotcut e OpenShot.
 
-Por isso o Thausem foi construído sobre o **FFmpeg**, que é open source e é o
-mesmo motor que editores livres como Kdenlive (via MLT), Shotcut e OpenShot
-usam para decodificar, filtrar e codificar.
+### 1.2 As páginas do Resolve e o equivalente no Thausem
 
-### 1.2 Arquitetura do Resolve e o equivalente no Thausem
-
-| Resolve (página) | O que faz | No Thausem |
+| Resolve | O que faz | No Thausem |
 |---|---|---|
-| **Media** | importa e organiza a mídia | tela inicial: envio do arquivo ou caminho local; gera proxy se o codec não toca no navegador |
-| **Cut** | edição rápida, "source tape", detecção de cenas | timeline com curva de intensidade, clipes arrastáveis, divisão (S), entrada/saída (I/O) |
-| **Edit** | timeline completa, trims, velocidade | lista ordenável de clipes com velocidade e zoom por clipe, desfazer/refazer |
-| **Fusion** | composição / efeitos | zoom de impacto, câmera lenta, texto de gancho, fundo desfocado no 9:16 |
-| **Color** | correção primária (nós) → look (nós seriais) | 1) correção **automática** medida no vídeo (brilho, gama, contraste, saturação) + 2) **look do modo** (LoL/CS2) por cima |
-| **Fairlight** | mixagem, dinâmica, normalização de loudness | volume, passa-alta, compressor, música com *ducking* (sidechain), normalização em **LUFS** em duas passadas + limitador |
-| **Deliver** | presets de exportação | presets YouTube 16:9 (720p–4K, até 60 fps) e 9:16 1080×1920 para TikTok/Reels/Shorts |
-| *Smart Reframe* (Studio) | reenquadra 16:9 → 9:16 | recorte vertical com posição/zoom ajustáveis, ou vídeo inteiro com fundo desfocado |
+| **Media** | importa e organiza | envio em partes com retomada, vídeo leve (540p) para a prévia na web, leitura de todas as faixas de áudio |
+| **Cut** | edição rápida, detecção de cenas | pré-edição automática por modo, timeline com miniaturas, forma de onda, curva de intensidade, abates e tempo morto |
+| **Edit** | trims, velocidade, retime | arrastar bordas com encaixe, dividir, reordenar, velocidade com rampa, zoom animado, desfazer/refazer |
+| **Fusion** | textos e efeitos | gancho animado, legenda palavra a palavra, contador 2K/3K/ACE, zoom de impacto |
+| **Color** | correção primária e depois o look | correção automática (níveis, gama, contraste, saturação) + look do modo + LUT `.cube` + temperatura/tinta + nitidez na resolução final |
+| **Fairlight** | mixagem, dinâmica, loudness | faixas separadas (jogo, voz), cadeia de voz, ducking, música no tempo da batida, efeitos sonoros, -14 LUFS com pico verdadeiro ≤ -1 dBTP |
+| **Deliver** | exportação | H.264 nas especificações de upload do YouTube, verticais 1080×1920, NVENC/QSV automáticos, fila com progresso |
+| *Smart Reframe* | reenquadra 16:9 em 9:16 | recorte com posição/zoom, inteiro com fundo desfocado, ou facecam em cima; kill feed preservado no CS2 |
 
-Ideias do Resolve que o editor segue:
+Três princípios do Resolve que o editor segue:
 
-1. **Correção antes do look.** No Color, a boa prática é normalizar a
-   imagem e só depois aplicar estilo. O Thausem mede luminância e saturação
-   médias e corrige para uma referência antes de aplicar o look de cada modo.
-2. **Edição não destrutiva.** Tudo é um projeto JSON (tempos, velocidade,
-   zoom, cor, áudio). O arquivo original nunca é alterado e o render pode ser
-   refeito a qualquer momento.
-3. **Loudness como métrica.** O Fairlight trabalha com medidores LUFS. As
-   plataformas normalizam o áudio para perto de -14 LUFS, então o Thausem
-   mede e corrige para esse alvo.
+1. **Corrigir antes de estilizar.** A imagem é normalizada com base no que foi
+   medido e só depois recebe o look do modo.
+2. **Edição não destrutiva.** O projeto é um JSON (tempos, velocidades, cor,
+   áudio, textos). O original nunca é alterado.
+3. **Loudness como métrica.** O áudio é medido em LUFS no arquivo final, e o
+   editor mostra o valor ao lado de cada exportação.
 
 ---
 
-## 2. O que funciona nas plataformas (2026)
+## 2. O que os algoritmos recompensam (2026)
 
-> As plataformas **não publicam** os pesos exatos dos seus algoritmos. Os pontos
-> abaixo vêm de declarações públicas (Instagram/Mosseri, YouTube/Creator
-> Insider) e de análises de terceiros. Por isso o editor deixa tudo
-> ajustável: são boas práticas, não garantias.
+| Sinal | YouTube (longo) | Shorts | TikTok | Reels |
+|---|---|---|---|---|
+| Retenção / tempo assistido | **principal**, junto com a satisfação (pesquisas, retorno ao canal) | taxa de "não pular" | **principal** | os **3 primeiros segundos** decidem |
+| Ver até o fim / rever | importa | loops contam | **muito**, final que emenda no começo | importa |
+| Compartilhar / salvar | importa | importa | vale mais que curtida | envios por DM pesam muito |
+| Clique (CTR) | thumbnail + título | — | — | capa |
 
-### 2.1 Sinais em comum
+O que isso muda na edição:
 
-* **Retenção / tempo assistido** é o sinal central nas três plataformas. No
-  Reels, os **primeiros 3 segundos** decidem se a pessoa fica.
-* **Taxa de conclusão e replays/loops** pesam muito em vídeos curtos (TikTok,
-  Shorts). Um final seco que "emenda" no começo aumenta os replays.
-* **Compartilhamentos e salvamentos** valem mais que curtidas no TikTok.
-* No **YouTube**, a satisfação do espectador (pesquisas pós-vídeo, retenção
-  ao longo do vídeo, retorno ao canal) ganhou peso sobre o tempo bruto.
-  Nos **Shorts**, o que mais conta é a taxa de "não pular" (*swipe-through*),
-  os loops e os compartilhamentos.
-
-### 2.2 Duração e formato
-
-| Plataforma | Limite técnico | Faixa usada pelo editor | Por quê |
-|---|---|---|---|
-| TikTok | longo | **15–34 s** (ideal ~24 s) | conclusão alta e loop; clipe de gameplay raramente segura mais que isso |
-| Instagram Reels | até 20 min (recomenda ≤ 3 min para não seguidores) | **12–30 s** (ideal ~20 s) | os 3 s iniciais decidem; curto e direto |
-| YouTube Shorts | 3 min | **20–58 s** (ideal ~40 s) | dá espaço para um compilado ou um round inteiro |
-| YouTube (longo) | — | **o tempo que você escolher** | abertura com gancho + destaques em ordem cronológica |
-
-Formato vertical 1080×1920 com **área segura**: o topo (~10%) e a base
-(~20–25%) ficam cobertos pela interface do app. O texto do gancho fica logo
-abaixo da faixa de cima, e as guias tracejadas aparecem na prévia.
-
-### 2.3 O que faz sucesso em edições de **League of Legends**
-
-* **Teamfights e multi-kills** (double → penta), roubos de Barão/Dragão,
-  outplays 1vX e escapes com pouca vida.
-* **Contexto curto antes da luta**: o público precisa ver o *engage*
-  (~4–6 s antes do primeiro abate), senão não entende o outplay.
-* **Corte quando a tela fica cinza** (morte), porque tempo morto derruba a
-  retenção.
-* Cor **saturada e vibrante** (o jogo é colorido) e áudio das habilidades e do
-  anunciador bem presente.
-* Vertical: a câmera travada deixa o campeão **no centro da tela**, então o
-  recorte central funciona. Para lutas grandes, o layout "inteiro + fundo
-  desfocado" mostra mais contexto.
-
-### 2.4 O que faz sucesso em edições de **Counter-Strike 2**
-
-* **Abates em sequência**: clutch (1vX), ace, 4k, *one taps*, *flicks*,
-  *wallbangs* e AWP.
-* Ritmo **seco e rápido**: ~2–3 s antes do abate e ~1–1,5 s depois.
-* **Zoom de impacto + câmera lenta** no abate decisivo, que é a assinatura
-  das edições de CS.
-* **Mira no centro**: o recorte 9:16 central quase sempre funciona.
-* Cor com **mais contraste e nitidez** (silhuetas mais legíveis); áudio com
-  compressor para segurar os picos dos tiros sem estourar.
-
-### 2.5 Estrutura de retenção usada pelo editor
-
-* **YouTube longo:** abertura com o melhor momento (3–5 s, "cold open"),
-  depois os destaques em ordem cronológica. Os momentos com vários picos
-  juntos (multi-kill ou luta longa) têm prioridade.
-* **Cortes únicos (TikTok/Reels/Shorts):** começa a **1–2,5 s do primeiro
-  pico** (a ação aparece já no primeiro segundo) e termina **logo depois do
-  último pico** (final seco, bom para loop). Texto de gancho nos primeiros
-  2,5 s.
-* **Compilado:** o **2º melhor** momento abre (gancho), os outros vêm no meio
-  e o **melhor fecha**, em câmera lenta. Assim a pessoa fica até o fim e
-  o final pede replay.
+- **Gancho imediato:** o vídeo longo abre com o melhor lance (3–5 s), e cada
+  corte vertical começa a 1–2 s da primeira ação, com o texto de gancho nos
+  primeiros 2,5 s.
+- **Sem tempo morto:** tela cinza da morte, freeze time, andar até o bomb ou a
+  lane não entram, ou entram acelerados.
+- **Final seco nos verticais:** o corte termina logo depois do último lance,
+  o que ajuda o loop.
+- **Legendas gravadas nos verticais:** cerca de metade dos Reels é vista sem
+  som, e legendas aumentam o tempo assistido.
+- **TikTok de 1 min ou mais:** o programa de Recompensas só paga vídeos acima
+  de 1 minuto. Por isso existe o "compilado 1 min+" opcional.
 
 ---
 
-## 3. Como o editor "enxerga" o vídeo
+## 3. Padrões de duração de sucesso
 
-Não há OCR nem rede neural. A análise é leve, roda na CPU e usa só
-FFmpeg + NumPy, numa grade de 0,25 s:
+### 3.1 Vídeo longo (YouTube)
 
-| Sinal | Como é medido | Bom para |
+| Jogo | O que funciona | Formatos no editor (mín.–máx., ideal) |
+|---|---|---|
+| **League of Legends** | Os canais de highlights de partida (League of Clips e afins) ficam em **8–12 min**. Montagens de jogadas ficam em **3–8 min**. Partidas comentadas ou resumidas, em 15–25 min. | Highlights 8–12 min (10) · Montagem 3–8 min (5), crescendo · Resumida 15–25 min (18) |
+| **Counter-Strike 2** | **Frag movies de 1–3 min**, com **6–10 lances fortes** e **o melhor no final**. Highlights de partida em 6–12 min. | Frag movie 1–3 min (2), crescendo · Highlights 6–12 min (8) · Resumida 15–25 min (18) |
+| **Livre** | Gaming em geral: 10–25 min para retenção e anúncios. Compilados curtos de 1–3 min. | Melhores momentos 5–12 min (8) · Montagem 1–3 min (2) · Resumo 15–25 min (18) |
+
+A duração é sempre a que você escolher: o formato só preenche o valor ideal e
+define a ordem (cronológica com gancho, ou crescendo até o melhor lance) e
+quanto contexto entra em volta de cada lance.
+
+### 3.2 Cortes verticais
+
+| Plataforma | Limite técnico | Livre | LoL | CS2 | Por quê |
+|---|---|---|---|---|---|
+| TikTok | vários minutos | 15–34 s (24) | 20–45 s (32) | 15–35 s (25) | ver até o fim e loop; o LoL precisa do engage para a luta fazer sentido |
+| Reels | até 20 min (até 3 min para ser recomendado) | 12–30 s (20) | 15–35 s (25) | 12–30 s (20) | os 3 s iniciais decidem; curto e direto |
+| Shorts | 3 min | 20–50 s (35) | 20–55 s (40) | 15–45 s (30) | taxa de "não pular" e loops; dá para um round ou uma luta inteira |
+| TikTok 1 min+ | — | 61–90 s (70) | 61–90 s (70) | 61–90 s (70) | Recompensas do TikTok |
+
+Pesquisas de 2026 com clipes de gaming apontam 15–45 s como a faixa de melhor
+retenção. Um lance de CS2 se explica em 15 s, mas uma teamfight de LoL precisa
+de mais.
+
+---
+
+## 4. O que um editor profissional ajusta, e como o Thausem faz
+
+### 4.1 Corte e ritmo
+
+| Ajuste | Como o editor faz |
+|---|---|
+| Achar os lances | **CS2:** entradas novas no kill feed, com borda vermelha = abate seu, mais tiros e flicks. **LoL:** banner de anúncio, kill feed, picos de áudio e ação. **Livre:** volume, transientes, movimento e trocas de cena. |
+| Agrupar | Os abates viram **rounds** (CS2: até 25 s entre abates, no máximo 5 por round, 12 s parado quebra) ou **lutas** (LoL: até 12 s, a morte quebra). Os rótulos ficam 2K/3K/4K/ACE ou "Teamfight (n abates)". |
+| Contexto | **LoL:** 6 s antes (o engage). **CS2:** 3 s antes e 1,5 s depois. O formato multiplica isso (o resumo tem o dobro de contexto). |
+| Entre um abate e outro | Curto: segue sem corte. Médio: nas montagens e no frag movie, acelerado de 1,4 a 1,6x com rampa; nos highlights, segue normal. Longo: corte seco. |
+| Bordas | Não começam nem terminam em tempo morto. Caem no vale do áudio (não cortam um tiro ao meio) e encaixam na troca de cena se houver uma perto. |
+| Duração exata | Escolhe os melhores rounds até o tempo pedido e ajusta para dar ±0,1 s. Se faltar material, dá mais contexto. Se o pedido for perto da duração do vídeo, volta os acelerados ao normal e fecha cortes. |
+| Ordem | Highlights: cronológico com gancho. Montagem e frag movie: **crescendo**, o melhor por último. Compilado vertical: o 2º melhor abre, o melhor fecha. |
+| Efeitos | Câmera lenta (CS2 0,5x, LoL 0,6x) com rampa suave e zoom de impacto (CS2 1,15x, LoL 1,06x) só nos melhores lances (15–25%). Movimento suavizado por mistura ou fluxo óptico. Whoosh e impacto sintetizados. |
+| Música | BPM e batidas (programação dinâmica). Cortes secos andam até a batida (±0,35 s) e o *drop* cai no lance principal. |
+
+### 4.2 Imagem
+
+| Ajuste | Como o editor faz |
+|---|---|
+| Níveis, gama, contraste | Medidos no vídeo (pretos/brancos em percentis, brilho médio) e aplicados só na luminância, sem saturar junto. |
+| Saturação e vibrance | O LoL é colorido: saturação 1,18. O CS2 precisa de silhuetas legíveis: contraste 1,12 e mais nitidez. A vibrance satura mais o que está pouco saturado. |
+| Balanço de branco | Temperatura e tinta. |
+| LUT | `.cube` próprio, com intensidade de 0 a 100%. |
+| Nitidez | Aplicada **na resolução final** (depois da escala), onde rende mais. |
+| HDR | Convertido para SDR BT.709 (tonemap Hable). As tags BT.709 vão no arquivo, para a cor não "lavar" no upload. |
+| Enquadramento | 16:9 direto. O **ultrawide** é mantido até 2,4:1. 4:3 ou outros vão com fundo desfocado. |
+| Vertical 9:16 | Recorte central ajustável, inteiro com fundo desfocado, ou **facecam** em cima com o jogo embaixo. No CS2, o kill feed aparece no topo. |
+| Taxa de quadros | Constante, a da gravação até 60 fps (o NTSC 59,94 é respeitado). |
+
+### 4.3 Áudio
+
+| Ajuste | Como o editor faz |
+|---|---|
+| Faixas do OBS | Lê todas. Detecta o microfone gravado num canal só e corrige. Detecta a faixa que só repete a mistura (para não dobrar a voz). Papel de cada faixa: jogo, voz ou desligada. |
+| Jogo | Passa-alta em 30 Hz e compressor (segura tiros e explosões). |
+| Voz | Passa-alta, redução de ruído, menos "embolado" em 250 Hz, presença em 3,2 kHz, de-esser e compressor. |
+| Música | Ducking forte sob a voz e leve sob o jogo. Volume e início ajustáveis. |
+| Câmera lenta | O som acompanha, grave (estilo frag movie) ou com o tom mantido. |
+| Loudness | **-14 LUFS** integrado, medido e corrigido em passadas. Limitador com sobreamostragem 4x e teto de -1,9 dBFS. O pico verdadeiro é medido **no arquivo final** e, se passar de -1 dBTP, só o áudio é refeito com teto menor. |
+| Fades | 0,15 s na entrada e 1 s na saída do longo. Nos verticais, quase nenhum, para não quebrar o loop. |
+
+### 4.4 Texto na tela
+
+| Ajuste | Como o editor faz |
+|---|---|
+| Gancho | Frase curta do modo ("3K LIMPO", "TEAMFIGHT INSANA"...) nos 2,5 s iniciais, com animação de "pop". |
+| Legendas | Faster-whisper, palavra a palavra. Só os trechos usados são transcritos. Nos verticais: blocos de até 3 palavras em caixa alta, com a palavra atual em amarelo. No longo: legenda comum, em `.srt` (ou gravada, se você quiser). |
+| Contador | 2K, 3K, 4K e ACE no instante de cada abate seu (CS2). |
+| Área segura | O texto fica fora do que a interface de cada app cobre (topo, base, lateral direita). As guias aparecem na prévia. |
+
+### 4.5 Entrega e publicação
+
+| Item | Padrão seguido |
+|---|---|
+| Vídeo | H.264 High, 4:2:0, **GOP fechado de meia taxa de quadros**, 2 B-frames, CRF com teto de bitrate pela tabela do YouTube (1080p30 8 Mbps, 1080p60 12, 1440p 16/24, 4K 40/60), *faststart* |
+| Áudio | AAC 48 kHz estéreo, 384 kbps no longo e 256 kbps nos verticais |
+| Tela final | 5–20 s opcionais para os elementos finais do YouTube |
+| Título | Até 100 caracteres, com o que importa nos primeiros ~60. Com 3 ou mais abates: "N abates em X minutos — CS2" |
+| Capítulos | O primeiro em 00:00, pelo menos 3, cada um com 10 s ou mais (senão o YouTube ignora). Os blocos curtos são juntados. |
+| Hashtags | As 3 primeiras aparecem acima do título. Mais de 15 faz o YouTube ignorar todas. Os verticais levam 3 a 5, e o Shorts leva `#shorts`. |
+| Thumbnail | 1280×720, JPG abaixo de 2 MB. Quadros candidatos perto dos melhores lances, nítidos e sem tela cinza, com texto grande. Ou o quadro atual. |
+
+---
+
+## 5. Como o editor "enxerga" o vídeo
+
+Não há rede neural na análise: ela roda na CPU com FFmpeg e NumPy, numa grade
+de 0,25 s.
+
+| Sinal | Como é medido | Para quê |
 |---|---|---|
 | `loudness` | RMS em dB | lutas, explosões, anunciador |
 | `transient` | fluxo espectral em 1,5–8 kHz | tiros, headshots, habilidades |
-| `motion` | diferença média entre quadros (192×108) | flicks, ação |
-| `scene` | diferença de histograma | trocas de câmera (modo livre) |
-| `hud` | atividade nas regiões do HUD, descontado o movimento global | kill feed do CS2, banner de anúncio e kill feed do LoL |
-| `vermelho no feed` | proporção de pixels vermelhos no kill feed | no CS2, os **seus** abates aparecem com borda vermelha |
-| `tela cinza` | saturação bem abaixo da mediana do vídeo | morte no LoL (penaliza o trecho) |
+| `motion` | diferença entre quadros | flicks, ação |
+| `scene` | diferença de histograma | trocas de câmera |
+| `luma` / `sat` | brilho e saturação | cor automática e tela cinza da morte |
+| `sharp` | variância do Laplaciano | thumbnails nítidas |
+| Regiões do HUD | recortes em resolução maior: atividade, densidade de bordas (texto novo) e fração de vermelho | entradas no kill feed; abates seus no CS2; banner do LoL |
+| Tempo morto | pouco som e pouco movimento por 1,5 s ou mais, ou tela cinza | tirar ou acelerar |
 
-Cada modo combina esses sinais com pesos diferentes
-(`thausem/profiles.py`), suaviza a curva, acha os picos, monta os
-"momentos" (pico + contexto, juntando picos próximos) e escolhe os melhores
-até completar o tempo pedido.
-
-### Limitações conhecidas
-
-* As regiões do HUD supõem a **interface padrão em 16:9**. HUD reduzido,
-  *ultrawide* (21:9) ou modo espectador/replay podem exigir ajuste das regiões
-  em `profiles.py`.
-* A detecção é heurística: em partidas muito barulhentas o editor pode
-  escolher um trecho só "alto". Por isso a curva de intensidade aparece na
-  timeline e qualquer clipe pode ser ajustado à mão.
-* A prévia de cor no navegador é aproximada. O render final usa os filtros
-  do FFmpeg.
-
-### Próximos passos possíveis
-
-* OCR do kill feed (nomes, armas, headshot) para identificar o *seu* abate
-  em qualquer HUD.
-* Detecção de *beats* da música para sincronizar os cortes com o ritmo.
-* Legendas automáticas da sua voz (Whisper) para Reels/TikTok.
-* Aprender com as suas correções manuais, ajustando os pesos do modo ao seu
-  estilo.
+Cada modo combina os sinais com pesos próprios (`thausem/profiles.py`). A
+curva resultante aparece na timeline, para você ver por que um trecho foi
+escolhido.
 
 ---
 
-## Fontes consultadas (algoritmos e durações, 2026)
+## 6. Revisão da primeira versão: o que foi encontrado e corrigido
 
-* [Metricool: How Social Media Algorithms Work, 2026 ranking signals](https://metricool.com/social-media-algorithm)
-* [Hootsuite: TikTok algorithm](https://blog.hootsuite.com/tikTok-algorithm/)
-* [vidIQ: How the YouTube Algorithm Works in 2026](https://vidiq.com/blog/post/youtube-algorithm/)
-* [Digital Applied: How social media algorithms work (2026)](https://www.digitalapplied.com/blog/how-social-media-algorithms-work-2026)
-* [Buffer: How long should Instagram Reels be? (2,7 mi de reels)](https://buffer.com/resources/instagram-reels-length)
-* [Descript: How long can YouTube Shorts be](https://www.descript.com/blog/article/how-long-can-youtube-shorts-be)
-* [Piktochart: How long should YouTube Shorts be in 2026](https://piktochart.com/blog/how-long-youtube-shorts/)
-* [Kapwing: Social media video aspect ratios and sizes](https://www.kapwing.com/resources/social-media-video-aspect-ratios-and-sizes-the-2025-guide/)
+| Área | Problema na 1ª versão | Agora |
+|---|---|---|
+| Web | Sem login. Abria qualquer arquivo do servidor pelo caminho. Envio num pedido só, sem retomada. | Senha, cookie seguro e limite de tentativas. Caminho local desligado por padrão. Envio em partes de 8 MB com retomada. Fila de tarefas e recuperação ao reiniciar. Docker + HTTPS + CI. |
+| Durações | Uma faixa por plataforma para qualquer jogo. Sem formatos de vídeo longo. | Formatos por jogo (LoL 8–12 min, frag movie 1–3 min...) e faixas verticais por jogo e por plataforma. |
+| Abates | Atividade e vermelho no HUD, sem rounds. | Entradas novas no kill feed, rounds/lutas, rótulos 2K–ACE, no máximo 5 por round no CS2, marcadores sempre incluídos. |
+| Corte | Janela fixa em volta dos picos. | Contexto por jogo, aceleração e corte seco entre abates, bordas sem tempo morto e no vale do áudio, duração exata mesmo perto da duração do vídeo. |
+| Câmera lenta | `setpts` simples (quadros repetidos, "travado"). | Rampas suaves e mistura ou fluxo óptico. Quadros e amostras exatos em toda a linha do tempo. |
+| Cor | `eq` com contraste que também saturava. Nitidez antes da escala. Sem tags de cor e sem HDR. | Níveis/gama/contraste só na luminância, nitidez na resolução final, LUT, BT.709 marcado, HDR convertido. Prévia no navegador próxima do resultado final. |
+| Exportação | GOP de 2 s, sem B-frames definidos e sem teto de bitrate. AAC 192 kbps. | Especificação de upload do YouTube (GOP de meio segundo, 2 B-frames, tabela de bitrate, AAC 384 kbps). NVENC/QSV automáticos. |
+| Áudio | Só a 1ª faixa. Limitador por amostra (não pegava pico entre amostras). | Todas as faixas, com papel e microfone num canal só corrigido. Cadeia de voz, ducking sob voz e jogo, efeitos. Pico verdadeiro medido no arquivo final. |
+| Publicação | Nada. | Legendas, thumbnails, títulos, capítulos, hashtags e capas. |
+| Ultrawide/vertical | Ultrawide e 4:3 com barras pretas. Vertical só com recorte ou fundo desfocado. | Ultrawide mantido até 2,4:1, 4:3 com fundo desfocado. Vertical com recorte, fundo desfocado ou facecam, e kill feed no CS2. |
+
+### 6.1 Correções feitas a partir dos testes desta revisão
+
+- **Duração perto da do vídeo.** Pedindo 50 s de um vídeo de 66 s, a edição
+  saía com 42 s, porque os trechos acelerados e os cortes secos continuavam.
+  Agora, quando as bordas já estão no limite, os acelerados voltam ao normal e
+  os cortes são fechados, os menores primeiro.
+- **Mais de 5 abates num round do CS2.** Seis abates seguidos viravam "ACE",
+  o que é impossível num 5 contra 5. Agora o 6º abate abre um round novo.
+- **2K dividido em dois.** Ficar parado segurando um ângulo por 6 s quebrava
+  o round. No CS2, agora só 12 s parado quebram (o freeze time entre rounds
+  tem 15–20 s).
+- **Batida adiantada.** As batidas da música saíam ~70 ms adiantadas, porque o
+  ataque só aparece no fim da janela de análise. Agora isso é compensado e o
+  erro fica em ~3 ms (menos de meio quadro).
+- **Pico depois do AAC.** Com transientes muito secos, o pico verdadeiro
+  chegava a -0,5 dBTP depois da codificação. Agora o teto do limitador é
+  -1,9 dBFS, o pico é conferido no arquivo final e o áudio é refeito se
+  passar de -1 dBTP.
+- **Pré-editar sem marcadores.** A opção era ignorada por um erro de
+  precedência no servidor. Corrigido.
+- **Setas do teclado.** Andavam 1/30 s mesmo em vídeo de 60 fps. Agora andam
+  um quadro da gravação.
+- **Docker.** A imagem do Ubuntu 24.04 já tem um usuário com UID 1000, o que
+  quebrava a criação do usuário do app. Agora a imagem trata isso. Os modelos
+  de fala ficam num volume e não são baixados de novo a cada atualização.
+
+---
+
+## 7. Como foi verificado
+
+- **69 testes automáticos** (Python 3.12 e 3.13) com vídeos sintéticos de
+  abates em tempos conhecidos:
+  - **análise:** detecção de todos os abates; rounds 2K/3K e o limite de 5;
+  - **corte:** duração exata em todos os modos e durações; faixas verticais
+    por jogo e plataforma; tela cinza do LoL fora do corte;
+  - **música e textos:** batidas com erro menor que meio quadro; capítulos
+    válidos; legendas acompanhando cortes e câmera lenta;
+  - **render real:** 640×360 e 1080×1920, H.264 High, BT.709, duração ±0,1 s,
+    -14 LUFS ±1 e pico ≤ -1 dBTP, *faststart*;
+  - **API completa:** login, envio com retomada (409), edição validada,
+    exportação e download.
+- **Interface no navegador (Playwright):** envio, análise, edição, cor,
+  verticais, legendas, publicação e exportação, sem erros no console. No
+  layout de celular também.
+- **Imagem Docker:** fluxo completo dentro do container e atrás do Caddy com
+  HTTPS:
+  - análise de um vídeo de 90 s (640×360) em ~9 s;
+  - exportação do YouTube (720p) e do TikTok em -14,0 LUFS / -1,5 dBTP;
+  - cookie de sessão seguro.
+
+## 8. Limitações conhecidas
+
+- **Só vídeos sintéticos.** Os testes usam vídeos sintéticos, não partidas
+  reais de LoL/CS2. Os limiares podem precisar de ajuste fino com gravações
+  de verdade.
+- **HUD padrão.** As regiões do HUD supõem a interface padrão (16:9 ou
+  ultrawide com o HUD preso às bordas). HUD reduzido, escala diferente ou modo
+  replay/espectador exigem ajuste em `profiles.py`. Sem kill feed detectável,
+  a edição usa só áudio e movimento, e o editor avisa.
+- **Rounds e lutas por estimativa.** São inferidos pelo tempo entre abates e
+  pelo tempo parado, sem ler o placar. Um round muito longo pode ser dividido.
+- **Prévia de cor aproximada.** A prévia no navegador é aproximada, e a LUT não
+  aparece na prévia ao vivo. Use **E** (quadro exato) para ver o resultado
+  final. O Safari não aplica filtros no canvas, então lá a prévia sai sem cor.
+- **Render na CPU.** Funciona, mas é mais lento que com NVENC. As legendas na
+  CPU são mais rápidas com `base` ou `small`.
+
+---
+
+## Fontes
+
+**Algoritmos e retenção**
+- [Metricool: How social media algorithms work, 2026 ranking signals](https://metricool.com/social-media-algorithm)
+- [vidIQ: How the YouTube algorithm works in 2026](https://vidiq.com/blog/post/youtube-algorithm/)
+- [Hootsuite: TikTok algorithm](https://blog.hootsuite.com/tikTok-algorithm/)
+- [Digital Applied: How social media algorithms work (2026)](https://www.digitalapplied.com/blog/how-social-media-algorithms-work-2026)
+
+**Durações (gaming, LoL, CS2)**
+- [Clypse: Best TikTok gaming clip length 2026](https://clypse.ai/blog/best-tiktok-gaming-clip-length-2026)
+- [Clypse: Complete guide to short-form video for gamers 2026](https://clypse.ai/blog/complete-guide-short-form-video-gamers-2026)
+- [OpusClip: Best time to post gaming content on YouTube](https://www.opus.pro/research/best-time-gaming-youtube)
+- [Killcam.gg: How to make a CS2 frag movie](https://killcam.gg/guides/how-to-make-a-cs2-frag-movie)
+- [Eklipse: Counter-Strike 2 highlights](https://eklipse.gg/use-case/counter-strike-2-highlights)
+- [AutoClip: How to clip CS2 highlights](https://autoclip.dev/blog/how-to-clip-cs2-highlights)
+- [AutoClip: How to clip League of Legends highlights](https://autoclip.dev/blog/how-to-clip-league-of-legends-highlights)
+- [Let's Play Index: League of Clips](https://www.letsplayindex.com/channels/2755181-league-of-clips)
+- [Noodle Tomato: League of Legends montages](https://www.noodletomato.com/niches/competitive-gaming/league-of-legends-montages)
+- [Estudo sobre vídeos de highlights da LCK (ScholarSpace, Univ. do Havaí)](https://scholarspace.manoa.hawaii.edu/server/api/core/bitstreams/2a59e99e-bf8f-4dd2-ba3c-1a578c753816/content)
+- [InstantViews: YouTube video length by niche](https://instantviews.net/ultimate-youtube-video-length-guide-for-different-niches)
+- [YTShark: Ideal YouTube video length](https://ytshark.com/ideal-youtube-video-length/)
+
+**Plataformas e formatos**
+- [Buffer: How long should Instagram Reels be](https://buffer.com/resources/instagram-reels-length)
+- [Descript: How long can YouTube Shorts be](https://www.descript.com/blog/article/how-long-can-youtube-shorts-be)
+- [Piktochart: How long should YouTube Shorts be in 2026](https://piktochart.com/blog/how-long-youtube-shorts/)
+- [Toptal: YouTube Shorts length](https://www.toptal.com/creator/post/youtube-shorts-length)
+- [Toptal: TikTok Creator Rewards Program](https://www.toptal.com/creator/post/how-to-join-the-tiktok-creator-rewards-program)
+- [Buffer: TikTok Creativity Program](https://buffer.com/resources/tiktok-creativity-program/)
+- [Kapwing: Social media video aspect ratios and sizes](https://www.kapwing.com/resources/social-media-video-aspect-ratios-and-sizes-the-2025-guide/)
+
+**Especificações técnicas**
+- [YouTube: configurações de codificação recomendadas para upload](https://support.google.com/youtube/answer/1722171)
+- [YouTube: capítulos](https://support.google.com/youtube/answer/9884579)
+- [Fora Soft: LUFS targets per platform 2026](https://www.forasoft.com/learn/audio-for-video/articles-audio/lufs-targets-per-platform-2026)
+- [OpenClip: Loudness standard](https://openclip.app/learn/loudness-standard)
+
+**Legendas**
+- [OpusClip: Why viral TikToks use captions](https://www.opus.pro/blog/why-viral-tiktoks-use-captions)
+- [3Play Media: Studies find captions improve engagement](https://3playmedia.com/blog/studies-find-captions-improve-engagement)
