@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: FFmpeg
@@ -26,12 +26,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Imagem
         run: docker build --build-arg WITH_CAPTIONS=0 -t thausem-editor:ci .
       - name: Sobe e responde
         run: |
-          docker run -d --name t -p 8765:8765 -e THAUSEM_PASSWORD=ci thausem-editor:ci
+          docker run -d --name thausem-ci -p 8765:8765 -e THAUSEM_PASSWORD=ci thausem-editor:ci
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8765/api/health && break; sleep 1; done
           curl -fs http://127.0.0.1:8765/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/projects)" = "401"
+      - name: Log do container
+        if: failure()
+        run: docker logs thausem-ci || true
