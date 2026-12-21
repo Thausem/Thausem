@@ -124,7 +124,9 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
    - arraste o vídeo (o envio é em partes e continua de onde parou se a
      conexão cair);
    - escolha o modo, o formato (a duração ideal já vem preenchida) e quantos
-     cortes por plataforma você quer.
+     cortes por plataforma você quer;
+   - deixe marcado **Legendas automáticas em português (PT-BR)**: a fala é
+     transcrita logo depois da análise.
 2. **Revise na timeline:**
    - **o que aparece:** miniaturas, forma de onda, curva de intensidade, abates
      (os seus em vermelho) e tempo morto sombreado;
@@ -136,10 +138,12 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
    - a timeline passa a mostrar só aquele corte.
 4. **Pré-editar:** refaz tudo com outro modo ou outra duração. Música, faixas e
    marcadores (**M**) são mantidos, e os marcadores entram sempre no corte.
-5. **Legendas:** gera as legendas da fala (cortes e vídeo principal) e deixa
-   editar o texto.
-6. **Publicar:** títulos, descrição com capítulos, hashtags e thumbnails.
-7. **Exportar:** fila de exportação com progresso e cancelamento. Cada arquivo
+5. **Comandos:** escreva o que quer mudar na barra embaixo do vídeo (veja
+   [Comandos](#comandos)).
+6. **Legendas:** as automáticas acompanham cada corte e comando; dá para
+   corrigir o texto à mão (veja [Legendas em PT-BR](#legendas-em-pt-br)).
+7. **Publicar:** títulos, descrição com capítulos, hashtags e thumbnails.
+8. **Exportar:** fila de exportação com progresso e cancelamento. Cada arquivo
    mostra o loudness e o pico medidos.
 
 ### Ferramentas de edição
@@ -160,11 +164,64 @@ cada corte vertical (cada um tem os próprios textos e efeitos):
 | **Logo / marca d'água** | aba **Texto** | PNG com transparência, canto, tamanho e opacidade; nos verticais fica fora da área dos botões do app |
 | **Cor** | aba **Cor** | exposição, contraste, saturação, temperatura, nitidez, LUT, predefinições, comparação **C** |
 | **Áudio** | aba **Áudio** | música com ducking, faixas extras, efeitos automáticos, -14 LUFS e pico ≤ -1 dBTP na exportação |
-| **Legendas** | aba **Legendas** | fala transcrita, palavra por palavra, editável |
+| **Legendas** | aba **Legendas** | fala transcrita, palavra por palavra, editável; acompanha as edições |
+| **Comandos** | barra embaixo do vídeo (**/**) | pedidos em português: "mais contraste", "câmera lenta nos abates", "tira os primeiros 10 segundos" |
 
 A **faixa da sequência** (acima da timeline) mostra o vídeo como vai sair:
 clipes, textos e efeitos no tempo final. Clique para ir ao ponto, arraste os
 textos e efeitos para mudar o tempo.
+
+### Comandos
+
+Na barra embaixo do vídeo (atalho **/**), escreva o que quer mudar, em
+português, do jeito que falaria. Dá para pedir várias coisas de uma vez
+("mais contraste e flash entre os cortes"). O pedido vale para o vídeo aberto
+(principal ou corte vertical), a não ser que você diga outro ("no TikTok", "nos
+cortes", "em tudo"). **Ctrl+Z** desfaz o comando inteiro, e ↑/↓ trazem os
+comandos anteriores.
+
+| Pedido | Exemplos |
+|---|---|
+| Duração | "deixa com 8 minutos", "mais curto", "deixa o reels com 25 segundos" |
+| Cor | "mais contraste", "menos saturação", "mais quente", "preto e branco", "cara de cinema" |
+| Som | "música mais baixa", "aumenta a voz", "deixa a música 30%", "melhora a voz" |
+| Cortes | "tira os primeiros 10 segundos", "corta de 1:20 até 1:35", "apaga o segundo clipe", "divide aqui" |
+| Ritmo | "câmera lenta nos abates", "slow nas 3 melhores jogadas", "acelera esse trecho 1.5x", "congela por 2 segundos", "zoom no abate" |
+| Transições | "flash entre os cortes", "escurece o final", "dissolve no começo" |
+| Texto e efeitos | `coloca o texto "QUE JOGADA" no 0:45`, "whoosh nos cortes", "impacto nos abates", "gancho: ACE NO ÚLTIMO ROUND" |
+| Verticais | "fundo desfocado", "facecam em cima no TikTok", "refaz os cortes com 4 por plataforma" |
+| Legendas | "legenda em português", "legenda em inglês nos cortes", "grava a legenda no vídeo", "tira a legenda" |
+| Outros | "logo no canto superior direito", "exporta em 1080p 60 fps", "exporta tudo", "desfaz", "modo LoL" |
+
+O editor entende esses pedidos sozinho, sem internet. Para pedidos mais
+livres ("deixa com cara de trailer", "o meio tá arrastado"), ligue a **IA
+(Claude)**:
+
+- **No PC:** instale o CLI da Anthropic e rode `ant auth login` (entra pelo
+  navegador, sem criar chave), ou defina `ANTHROPIC_API_KEY` antes de abrir o
+  editor.
+- **No servidor:** coloque `ANTHROPIC_API_KEY=...` no `.env`.
+
+Com a IA ligada, o que o entendedor local não entende vai para o Claude, junto
+com um resumo do projeto (duração, clipes, abates, cor, som; **nunca o
+vídeo**). O Claude devolve as mesmas operações que o entendedor local, e o
+editor confere cada uma antes de aplicar. `THAUSEM_AI=off` desliga a IA.
+
+### Legendas em PT-BR
+
+- **Automáticas:** marcadas na criação do projeto (ou ligadas na aba
+  **Legendas**, ou com o comando "legenda em português"). A fala é transcrita
+  com o modelo **small** do Whisper e o vocabulário do jogo (abates, armas,
+  objetivos), para acertar termos como "clutch", "Barão" e "AWP".
+- **Acompanham a edição:** ao cortar, mudar a velocidade, refazer a
+  pré-edição ou dar um comando, as legendas se reajustam sozinhas. Só o
+  trecho novo é transcrito, porque o resultado fica guardado por idioma.
+- **Correção à mão:** edite o texto na aba **Legendas** (vídeo principal) ou
+  **Verticais** (cada corte). A legenda corrigida passa a ser sua e deixa de
+  ser refeita, e **Voltar ao automático** desfaz isso.
+- **Onde saem:** nos verticais, gravadas no vídeo em blocos curtos de até 3
+  palavras; no vídeo principal, como arquivo `.srt` para enviar ao YouTube
+  (dá para gravar no vídeo também).
 
 ### Atalhos
 
@@ -179,6 +236,7 @@ textos e efeitos para mudar o tempo.
 | T | novo texto no cursor |
 | M | marcador (o momento entra sempre na pré-edição) |
 | E | quadro exato do render |
+| / | barra de comandos |
 | C (segurar) | comparar com a cor original |
 | D | ligar/desligar o clipe selecionado |
 | Delete | remover o clipe, texto ou efeito selecionado |
@@ -201,7 +259,7 @@ Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
 | `THAUSEM_ENCODER` | `auto` | `auto` testa NVENC/QSV/VideoToolbox; ou `libx264`, `h264_nvenc`... |
 | `THAUSEM_RENDER_WORKERS` | `1` | exportações ao mesmo tempo |
 | `THAUSEM_ANALYSIS_WORKERS` | `1` | análises ao mesmo tempo |
-| `THAUSEM_WHISPER_MODEL` | `base` | modelo das legendas: `tiny`, `base`, `small`, `medium`, `large-v3` |
+| `THAUSEM_WHISPER_MODEL` | `small` | modelo das legendas: `tiny`, `base`, `small`, `medium`, `large-v3` (para português, `small` ou maior) |
 | `THAUSEM_WHISPER_DEVICE` | `auto` | `cpu`, `cuda` ou `auto` |
 | `THAUSEM_WHISPER_DIR` | `cache/whisper` | onde os modelos de fala ficam guardados |
 | `THAUSEM_PROXY_HEIGHT` | `540` | altura do vídeo leve usado na prévia |
@@ -210,6 +268,9 @@ Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
 | `THAUSEM_HOST` / `THAUSEM_PORT` | `127.0.0.1` / `8765` | onde o `run.py` escuta |
 | `THAUSEM_HWACCEL` | vazio | decodificação por placa de vídeo na análise (`auto`, `cuda`, `d3d11va`...); vazio = CPU, o mais seguro |
 | `THAUSEM_FFMPEG` / `THAUSEM_FFPROBE` | PATH | caminho de um FFmpeg específico |
+| `ANTHROPIC_API_KEY` | vazio | liga os comandos livres com o Claude (no PC, `ant auth login` também serve) |
+| `THAUSEM_AI` | `auto` | `off` desliga a IA dos comandos |
+| `THAUSEM_AI_MODEL` / `THAUSEM_AI_EFFORT` | Claude Opus (veja `thausem/ai.py`) / `low` | modelo e esforço usados nos comandos livres |
 
 ## Estrutura
 
@@ -224,7 +285,10 @@ thausem/
   retime.py             velocidade com rampas e mapa origem -> saída
   render.py             render em segmentos + mixagem/loudness, quadro exato
   overlay.py            textos em ASS: gancho, legenda palavra a palavra, contador de abates
-  captions.py           legendas com faster-whisper (opcional)
+  captions.py           legendas com faster-whisper (opcional), vocabulário de cada jogo
+  commands.py           operações de edição pedidas por comando (as mesmas para o local e a IA)
+  command_parser.py     entendedor de comandos em português (offline)
+  ai.py                 comandos livres com o Claude (opcional)
   beats.py              BPM, batidas, drop e cortes na batida
   sfx.py                whoosh e impacto sintetizados
   publish.py            títulos, capítulos, hashtags, thumbnails
@@ -243,7 +307,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Os 88 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
+Os testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
 verificam:
 - **detecção:** cada abate é detectado, com 2K/3K e no máximo 5 por round;
 - **duração:** bate com o pedido (±0,15 s) em todos os modos, inclusive perto
@@ -255,6 +319,11 @@ verificam:
 - **ferramentas de edição:** congelar, transições, volume por clipe, textos,
   efeitos e logo, inclusive uma exportação com tudo junto na duração exata;
 - **gravação corrompida:** não trava a análise;
+- **comandos:** dezenas de frases em português viram as operações certas, e
+  cada operação muda o projeto como esperado (a IA é testada com um cliente
+  simulado, sem rede);
+- **legendas automáticas:** começam depois da análise, acompanham um corte
+  sem transcrever de novo, respeitam a correção à mão e trocam de idioma;
 - **API:** login, envio com retomada, edição, exportação e download.
 
 O GitHub Actions roda os testes e monta a imagem Docker a cada push.

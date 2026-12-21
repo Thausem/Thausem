@@ -63,6 +63,7 @@
       <label>Duração do vídeo principal <input type="text" id="newTarget" value="10:00" title="mm:ss"></label>
       <label>Cortes verticais por plataforma <input type="number" id="newShorts" value="3" min="0" max="8"></label>
       <label class="check"><input type="checkbox" id="newTiktok60"> Compilado TikTok de 1 min+ (monetização)</label>
+      <label class="check" id="newCapsBox"><input type="checkbox" id="newCaps" checked> Legendas automáticas em português (PT-BR)</label>
     </div>
     <div class="row end"><button class="btn primary big" id="btnCreate">Enviar e pré-editar</button></div>
     <div class="upload hidden" id="upload">
@@ -100,6 +101,17 @@
       <button class="btn small" id="btnCompare" title="Segure para ver sem correção de cor">Antes/Depois</button>
       <button class="btn small on" id="btnSafe" title="Mostra as áreas cobertas pela interface do app nos verticais">Área segura</button>
       <span class="outlen" id="outLen"></span>
+    </div>
+    <form class="cmdbar" id="cmdBar" autocomplete="off">
+      <span class="cmd-ico" aria-hidden="true">✦</span>
+      <input type="text" id="cmdInput" maxlength="600" enterkeyhint="send"
+             placeholder="Diga o que mudar: “mais contraste”, “deixa com 8 minutos”, “câmera lenta nos abates”…"
+             title="Comandos de edição em português (atalho: /). ↑ e ↓ trazem os comandos anteriores.">
+      <button class="btn primary" id="cmdGo" type="submit">Aplicar</button>
+    </form>
+    <div class="cmd-out" id="cmdOut">
+      <div class="cmd-reply hidden" id="cmdReply"></div>
+      <div class="cmd-chips" id="cmdChips"></div>
     </div>
   </div>
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -28,7 +29,8 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, analysis, autoedit, beats, captions, media, overlay, publish, render, sfx
+from . import __version__, ai, analysis, autoedit, beats, captions, media, overlay, publish, render, sfx
+from . import command_parser, commands
 from .config import load_settings
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, SHORT_PLATFORMS, get_profile, public_profiles
 from .retime import FREEZE_SPAN
@@ -284,24 +286,7 @@ def _set_progress(pid: str, frac: float, msg: str) -> None:
     PROGRESS[pid] = {"progress": round(max(0.0, min(1.0, frac)), 3), "message": msg}
 
 
-def _apply_edit(p: dict, edit: dict, keep_user: bool = True) -> None:
-    """Aplica uma pré-edição nova, preservando o que é do usuário (música, faixas, marcadores)."""
-    old_audio = p.get("audio") or {}
-    p.update({k: edit[k] for k in ("mode", "mode_label", "format", "format_label", "target_duration", "timeline",
-                                   "shorts", "color", "color_auto", "color_look", "curve", "events", "kills",
-                                   "dead", "warnings")})
-    audio = dict(edit["audio"])
-    if keep_user and old_audio:
-        for k in ("music_volume", "music_offset", "ducking"):
-            if k in old_audio:
-                audio[k] = old_audio[k]
-        if old_audio.get("tracks"):
-            audio["tracks"] = old_audio["tracks"]
-    p["audio"] = audio
-    if p.get("lut"):
-        p["color"]["lut"] = True
-    p["subtitles"] = []
-    p["edit_version"] = int(p.get("edit_version", 0)) + 1
+_apply_edit = autoedit.apply_edit
 
 
 def _analyze(pid: str) -> None:
@@ -390,7 +375,10 @@ def _analyze(pid: str) -> None:
             q["media"] = mediainfo
             q.setdefault("export", {})
             q.update(status="ready", message="Pré-edição pronta", error=None)
-        mutate(pid, fin)
+        q = mutate(pid, fin)
+        auto = _cap_auto(q)
+        if auto:
+            start_captions_job(pid, ["main", "shorts"], _cap_lang(auto.get("language")))
     except HTTPException:
         pass
     except Exception as exc:  # noqa: BLE001
@@ -414,7 +402,8 @@ def queue_analysis(pid: str) -> None:
 
 def _ffmpeg_version() -> str:
     try:
-        out = media.run([media.ffmpeg_bin(), "-version"]).stdout.decode(errors="ignore")
+        out = subprocess.run([media.ffmpeg_bin(), "-version"], capture_output=True, stdin=subprocess.DEVNULL,
+                             timeout=20).stdout.decode(errors="ignore")
         return out.splitlines()[0].split(" Copyright")[0]
     except Exception:  # noqa: BLE001
         return "não encontrado"
@@ -433,6 +422,8 @@ def api_info() -> dict:
         "encoder": media.pick_encoder(S.encoder),
         "captions": captions.available(),
         "whisper_model": S.whisper_model,
+        "caption_languages": CAPTION_LANGS,
+        "ai": ai.status(),
         "allow_local_paths": S.allow_local_paths,
         "max_upload_gb": S.max_upload_gb,
         "chunk_size": CHUNK,
@@ -489,7 +480,9 @@ def _options(body: dict) -> dict:
         dur = float(fmt.ideal_s)
     return {"mode": mode, "format": fmt.key, "duration": max(5.0, min(4 * 3600.0, dur)),
             "shorts_count": max(0, min(8, int(body.get("shorts_count", 3) or 0))),
-            "tiktok60": bool(body.get("tiktok60", False))}
+            "tiktok60": bool(body.get("tiktok60", False)),
+            "captions_auto": bool(body.get("captions_auto", False)),
+            "captions_language": _cap_lang(body.get("captions_language"))}
 
 
 def _create_project(name: str, opts: dict, source: dict) -> dict:
@@ -499,7 +492,8 @@ def _create_project(name: str, opts: dict, source: dict) -> dict:
     p = {"id": pid, "name": (name or "Projeto")[:120], "created": time.time(), "status": "queued",
          "message": "Na fila", "options": opts, "mode": opts["mode"], "source": source, "markers": [],
          "export": {}, "outputs": [], "thumbnails": [], "music": None, "lut": None, "subtitles": [],
-         "texts": [], "sfx_marks": [], "logo": None}
+         "texts": [], "sfx_marks": [], "logo": None,
+         "captions_auto": {"enabled": bool(opts.get("captions_auto")), "language": opts.get("captions_language", "pt")}}
     (d / "project.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     return p
 
@@ -663,6 +657,7 @@ def _clean_short(s: dict, duration: float) -> dict:
            "split_ratio": _num(s.get("split_ratio", 0.38), 0.25, 0.5, 0.38),
            "hook_text": str(s.get("hook_text", ""))[:120], "hook_seconds": _num(s.get("hook_seconds", 2.5), 0, 10, 2.5),
            "captions": _clean_captions(s.get("captions")), "captions_enabled": bool(s.get("captions_enabled", True)),
+           "captions_edited": bool(s.get("captions_edited", False)),
            "callouts": bool(s.get("callouts", False)), "hud": bool(s.get("hud", False)),
            "loudness": _num(s.get("loudness", -14), -24, -8, -14), "cover_t": _num(s.get("cover_t", 0), 0, duration, 0),
            "enabled": bool(s.get("enabled", True)),
@@ -762,10 +757,21 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
             p["name"] = str(body["name"])[:120] or p["name"]
         if isinstance(body.get("derived"), dict):
             p.update(_clean_derived(body["derived"], p))
+        auto = _cap_auto(p)
         if isinstance(body.get("timeline"), list):
             p["timeline"] = [_clean_clip(c, dur) for c in body["timeline"][:2000] if isinstance(c, dict)]
         if isinstance(body.get("shorts"), list):
+            old = {sh.get("id"): sh for sh in p.get("shorts") or []}
             p["shorts"] = [_clean_short(s, dur) for s in body["shorts"][:30] if isinstance(s, dict)]
+            for sh in p["shorts"]:
+                prev = old.get(sh["id"])
+                if prev is not None and prev.get("captions_sig") and not prev.get("captions_edited"):
+                    sh["captions_sig"] = prev["captions_sig"]     # voltou ao automático: refaz
+                if auto and not sh["captions_edited"]:
+                    # legendas automáticas são do servidor: a cópia do navegador pode estar atrasada
+                    sh["captions"] = (prev or {}).get("captions") or []
+                if not sh["captions_edited"]:
+                    sh.pop("captions_edited")
         if isinstance(body.get("color"), dict):
             p["color"] = {**(p.get("color") or {}), **_clean_color(body["color"])}
         if isinstance(body.get("audio"), dict):
@@ -777,7 +783,12 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
             p["export"] = _clean_export({**(p.get("export") or {}), **body["export"]})
         if isinstance(body.get("markers"), list):
             p["markers"] = sorted({round(_num(t, 0, dur, 0), 2) for t in body["markers"][:500]})
-        if isinstance(body.get("subtitles"), list):
+        if "subtitles_edited" in body:
+            if body["subtitles_edited"]:
+                p["subtitles_edited"] = True
+            elif p.pop("subtitles_edited", None):
+                p.pop("subtitles_sig", None)                     # voltou ao automático: refaz
+        if isinstance(body.get("subtitles"), list) and (not auto or p.get("subtitles_edited")):
             p["subtitles"] = _clean_captions(body["subtitles"])
         if isinstance(body.get("texts"), list):
             p["texts"] = _clean_texts(body["texts"], 4 * 3600)
@@ -785,8 +796,22 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
             p["sfx_marks"] = _clean_sfx_marks(body["sfx_marks"], 4 * 3600)
         if isinstance(body.get("logo"), dict):
             p["logo"] = _clean_logo(body["logo"], p.get("logo"))
+        state["rebuilt"], state["todo"] = captions_sync(pid, p)
+    state: dict = {}
     p = mutate(pid, fn)
-    return {"ok": True, "updated": p["updated"]}
+    return {"ok": True, "updated": p["updated"], **_caption_reply(pid, p, state)}
+
+
+def _caption_reply(pid: str, p: dict, state: dict) -> dict:
+    """Legendas refeitas para o editor e, se faltar transcrever algum trecho, a tarefa que faz isso."""
+    out: dict = {}
+    if state.get("rebuilt"):
+        out["captions"] = state["rebuilt"]
+    if state.get("todo"):
+        job = start_captions_job(pid, state["todo"], _cap_lang((p.get("captions_auto") or {}).get("language")))
+        if job:
+            out["jobs"] = [job]
+    return out
 
 
 @app.post("/api/projects/{pid}/autoedit")
@@ -803,14 +828,92 @@ def rerun_autoedit(pid: str, body: dict = Body(...)) -> dict:
 
     parts = body.get("parts") or ["all"]
 
+    state: dict = {}
+
     def fn(q: dict) -> None:
         if parts == ["shorts"]:
             q["shorts"] = edit["shorts"]
-            return
-        _apply_edit(q, edit)
-        q["options"] = opts
-    mutate(pid, fn)
+        else:
+            _apply_edit(q, edit)
+            keep = {k: (q.get("options") or {}).get(k, opts[k]) for k in ("captions_auto", "captions_language")}
+            q["options"] = {**opts, **keep}
+        state["rebuilt"], state["todo"] = captions_sync(pid, q)
+    q = mutate(pid, fn)
+    _caption_reply(pid, q, state)
     return get_project(pid)
+
+
+# ---------------------------------------------------------------------------
+# Comandos ("mais contraste", "câmera lenta nos abates", "legenda em português"...)
+# ---------------------------------------------------------------------------
+
+def _join_pt(items: list[str]) -> str:
+    items = [i for i in items if i]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " e " + items[-1] if items else ""
+
+
+@app.post("/api/projects/{pid}/command")
+def run_command(pid: str, body: dict = Body(...)) -> dict:
+    text = str(body.get("text") or "").strip()[:600]
+    if not text:
+        raise HTTPException(400, "Escreva o que quer mudar no vídeo.")
+    p = load(pid)
+    if p.get("status") != "ready":
+        raise HTTPException(409, "O projeto ainda não está pronto.")
+    target = str(body.get("target") or "main")
+    if target != "main" and not any(s.get("id") == target for s in p.get("shorts") or []):
+        target = "main"
+    ctx = commands.Ctx(target=target, t=_num(body.get("t"), 0, 4 * 3600, 0),
+                       sel=str(body["sel"])[:16] if body.get("sel") else None,
+                       analysis=lambda: load_analysis(pid))
+    use_ai = body.get("ai", "auto")
+    parsed = command_parser.parse(text, ctx)
+    ops, engine, reply, note = parsed.ops, "local", "", ""
+    if not parsed.complete and use_ai != "off" and ai.available():
+        try:
+            reply, ai_ops = ai.interpret(text, p, ctx, {"understood": parsed.ops, "not_understood": parsed.unknown})
+            ops, engine = ai_ops, "ai"
+        except ai.AIUnavailable as exc:
+            note = f"IA indisponível ({exc}); usei o entendedor local."
+    elif not parsed.complete and use_ai != "off":
+        st = ai.status()
+        if st["reason"] and not parsed.ops:
+            note = f"Para pedidos livres, ligue a IA: {st['reason']}."
+    state: dict = {}
+
+    def fn(q: dict) -> None:
+        out = commands.apply_ops(q, ops, ctx)
+        state["out"] = out
+        state["rebuilt"], state["todo"] = captions_sync(pid, q)
+    q = mutate(pid, fn) if ops else p
+    out: commands.Outcome = state.get("out") or commands.Outcome()
+    jobs = []
+    for j in out.jobs:
+        if j["kind"] == "captions":
+            if not captions.available():
+                out.failed.append("As legendas automáticas não estão instaladas neste servidor (faster-whisper).")
+                continue
+            job = start_captions_job(pid, j["targets"], _cap_lang(j.get("language")), force=True)
+        elif j["kind"] == "render":
+            job = _queue_render(pid, j["targets"])
+        else:
+            job = None
+        if job:
+            jobs.append(job)
+    extra = _caption_reply(pid, q, state)
+    jobs += [j for j in extra.get("jobs", []) if all(j["id"] != k["id"] for k in jobs)]
+    unknown = [] if engine == "ai" else parsed.unknown
+    if not reply:
+        reply = " ".join(out.done)
+    if not out.done and not out.failed and not out.client:
+        if unknown or not ops:
+            hint = " ".join(parsed.hints) if parsed.hints else \
+                'Exemplos: "mais contraste", "deixa com 8 minutos", "câmera lenta nos abates", ' \
+                '"legenda em português", "tira os primeiros 10 segundos".'
+            reply = reply or f"Não entendi “{_join_pt(unknown) or text}”. {hint}"
+    return {"reply": reply, "done": out.done, "failed": out.failed, "unknown": unknown, "hints": parsed.hints,
+            "note": note, "engine": engine, "ops": ops, "client": out.client, "jobs": jobs,
+            "changed": bool(ops) and bool(out.done), "project": get_project(pid) if ops else None}
 
 
 # ---------------------------------------------------------------------------
@@ -912,11 +1015,15 @@ def cancel_upload(uid: str) -> dict:
 # ---------------------------------------------------------------------------
 
 @app.get("/api/projects/{pid}/media/video")
-def media_video(pid: str):
+def media_video(pid: str, v: str = "auto"):
+    """Vídeo da prévia. O editor pede sempre a mesma versão (v=proxy ou v=source): trocar o arquivo
+    no meio da reprodução (quando a prévia leve fica pronta) quebra o player do navegador."""
     d = pdir(pid)
     p = load(pid)
     f = d / "proxy.mp4"
-    if not f.exists():
+    if v == "source" or not f.exists():
+        if v == "proxy":
+            raise HTTPException(404, "A prévia leve ainda não está pronta.")
         f = source_path(p)
     if not f.exists():
         raise HTTPException(404, "Vídeo não encontrado")
@@ -1182,60 +1289,197 @@ def beatsync(pid: str, body: dict = Body(...)) -> dict:
 # Legendas, thumbnails e publicação
 # ---------------------------------------------------------------------------
 
-def _captions_job(pid: str, targets: list[str], language: str, model: str):
-    def fn(job: dict, cancel: threading.Event) -> dict:
-        p = load(pid)
-        src = source_path(p)
-        dur = float(p["source"]["duration"])
-        track = captions.pick_track(p)
-        need: list[tuple[float, float]] = []
-        if "shorts" in targets:
-            for s in p.get("shorts", []):
-                need += captions.clip_ranges(s.get("clips", []))
-        if "main" in targets:
-            need += captions.clip_ranges(p.get("timeline", []))
-        need = captions.merge_ranges(need, duration=dur)
-        cache_f = S.projects_dir / pid / f"words_{track}.json"
-        cache = json.loads(cache_f.read_text(encoding="utf-8")) if cache_f.exists() else {"covered": [], "words": []}
-        todo = captions.subtract(need, [tuple(x) for x in cache["covered"]])
-        if todo:
-            job["message"] = f"Carregando o modelo de fala ({model})"
-            words = captions.transcribe(src, track, todo, model=model, device=S.whisper_device, language=language,
-                                        cache_dir=S.whisper_dir,
-                                        progress=lambda f: job.update(progress=0.05 + 0.9 * f,
-                                                                      message="Transcrevendo a fala"),
-                                        cancel=cancel)
-            if cancel.is_set():
-                raise render.RenderCancelled()
-            cache["words"] = captions.merge_words(cache["words"], words)
-            cache["covered"] = captions.merge_ranges([*map(tuple, cache["covered"]), *todo], pad=0, gap=0)
-            cache_f.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-        counts = {}
+CAPTION_LANGS = {"pt": "português (Brasil)", "en": "inglês", "es": "espanhol"}
+_CAP_MORE: dict[str, set] = {}       # sequências que mudaram enquanto a tarefa de legendas rodava
+WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3")
 
-        def apply(q: dict) -> None:
-            if "shorts" in targets:
-                for s in q.get("shorts", []):
-                    s["captions"] = captions.build_captions(cache["words"], s.get("clips", []), vertical=True)
-                    counts[s["id"]] = len(s["captions"])
-            if "main" in targets:
-                q["subtitles"] = captions.build_captions(cache["words"], q.get("timeline", []), vertical=False)
-                counts["main"] = len(q["subtitles"])
-        mutate(pid, apply)
-        return {"counts": counts, "words": len(cache["words"])}
+
+def _cap_lang(v: Any) -> str:
+    lang = str(v or "pt").lower().replace("_", "-")[:5]
+    lang = {"pt-br": "pt", "ptbr": "pt", "br": "pt"}.get(lang, lang)
+    return lang if lang in CAPTION_LANGS else "pt"
+
+
+def _cap_seqs(p: dict, targets: list[str] | None) -> list[tuple[str, dict, list, bool]]:
+    """(id, dono, clipes, vertical) das sequências pedidas: "main", "shorts" (todos) ou ids de cortes."""
+    tg = set(targets or ["main", "shorts"])
+    out = []
+    if "main" in tg:
+        out.append(("main", p, p.get("timeline") or [], False))
+    for sh in p.get("shorts") or []:
+        if "shorts" in tg or sh.get("id") in tg:
+            out.append((sh["id"], sh, sh.get("clips") or [], True))
+    return out
+
+
+def _cap_keys(sid: str) -> tuple[str, str, str]:
+    """Campos de legenda, de marca de edição manual e de assinatura de cada sequência."""
+    return ("subtitles", "subtitles_edited", "subtitles_sig") if sid == "main" else \
+        ("captions", "captions_edited", "captions_sig")
+
+
+def _clips_sig(clips: list, lang: str, track: int) -> str:
+    raw = json.dumps([lang, track, clips], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _words_cache(pid: str, track: int, lang: str) -> tuple[Path, dict]:
+    f = S.projects_dir / pid / f"words_{track}_{lang}.json"
+    if f.exists():
+        try:
+            return f, json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            pass
+    return f, {"covered": [], "words": []}
+
+
+def _cap_auto(p: dict) -> dict | None:
+    auto = p.get("captions_auto") or {}
+    return auto if auto.get("enabled") else None
+
+
+def captions_sync(pid: str, p: dict) -> tuple[dict[str, list], list[str]]:
+    """Refaz as legendas automáticas a partir das palavras já transcritas.
+
+    Vale para as sequências cujas legendas não foram editadas à mão. Devolve as
+    legendas refeitas e as sequências com trechos ainda sem transcrição.
+    """
+    auto = _cap_auto(p)
+    if not auto or p.get("status") != "ready":
+        return {}, []
+    lang = _cap_lang(auto.get("language"))
+    track = captions.pick_track(p)
+    dur = float(p["source"]["duration"])
+    _, cache = _words_cache(pid, track, lang)
+    covered = [tuple(x) for x in cache["covered"]]
+    rebuilt: dict[str, list] = {}
+    todo: list[str] = []
+    for sid, owner, clips, vertical in _cap_seqs(p, None):
+        key, edited, sigk = _cap_keys(sid)
+        if owner.get(edited):
+            continue
+        sig = _clips_sig(clips, lang, track)
+        if owner.get(sigk) == sig:
+            continue
+        caps = captions.build_captions(cache["words"], clips, vertical=vertical) if cache["words"] else []
+        if caps != (owner.get(key) or []):
+            owner[key] = caps
+            rebuilt[sid] = caps
+        need = captions.merge_ranges(captions.clip_ranges(clips), duration=dur)
+        if captions.subtract(need, covered):
+            owner.pop(sigk, None)     # ainda falta transcrever: a tarefa termina o serviço
+            todo.append(sid)
+        else:
+            owner[sigk] = sig
+    return rebuilt, todo
+
+
+def _captions_running(pid: str) -> dict | None:
+    return next((j for j in JOBS.values() if j["project"] == pid and j["kind"] == "captions"
+                 and j["status"] in ("queued", "running")), None)
+
+
+def start_captions_job(pid: str, targets: list[str], language: str, model: str | None = None,
+                       force: bool = False) -> dict | None:
+    """Coloca a tarefa de legendas na fila (uma por projeto; a que já roda pega o que mudou depois)."""
+    if not captions.available():
+        return None
+    running = _captions_running(pid)
+    if running is not None and not force:
+        _CAP_MORE.setdefault(running["id"], set()).update(targets)
+        return running
+    model = model if model in WHISPER_MODELS else S.whisper_model
+    job = new_job(pid, "captions", f"Legendas em {CAPTION_LANGS.get(language, language)}")
+    run_job(_misc_pool, job, _captions_job(pid, targets, language, model, force))
+    return job
+
+
+def _captions_job(pid: str, targets: list[str], language: str, model: str, force: bool = False):
+    def fn(job: dict, cancel: threading.Event) -> dict:
+        counts: dict[str, int] = {}
+        words_n = 0
+        tg, frc = list(targets), force
+        for _round in range(4):            # se a edição mudar durante a transcrição, completa o que faltar
+            p = load(pid)
+            src = source_path(p)
+            dur = float(p["source"]["duration"])
+            track = captions.pick_track(p)
+            seqs = [x for x in _cap_seqs(p, tg) if frc or not x[1].get(_cap_keys(x[0])[1])]
+            need = captions.merge_ranges([r for x in seqs for r in captions.clip_ranges(x[2])], duration=dur)
+            cache_f, cache = _words_cache(pid, track, language)
+            todo = captions.subtract(need, [tuple(x) for x in cache["covered"]])
+            if todo:
+                job["message"] = f"Carregando o modelo de fala ({model})"
+                words = captions.transcribe(src, track, todo, model=model, device=S.whisper_device,
+                                            language=language, cache_dir=S.whisper_dir,
+                                            initial_prompt=captions.prompt_for(p.get("mode"), language),
+                                            progress=lambda f: job.update(progress=0.05 + 0.9 * f,
+                                                                          message="Transcrevendo a fala"),
+                                            cancel=cancel)
+                if cancel.is_set():
+                    raise render.RenderCancelled()
+                cache["words"] = captions.merge_words(cache["words"], words)
+                cache["covered"] = captions.merge_ranges([*map(tuple, cache["covered"]), *todo], pad=0, gap=0)
+                cache_f.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            words_n = len(cache["words"])
+
+            def apply(q: dict, tg=tg, frc=frc, cache=cache, track=track) -> None:
+                q["captions_auto"] = {"enabled": True, "language": language}
+                for sid, owner, clips, vertical in _cap_seqs(q, tg):
+                    key, edited, sigk = _cap_keys(sid)
+                    if owner.get(edited) and not frc:
+                        continue
+                    owner.pop(edited, None)
+                    owner[key] = captions.build_captions(cache["words"], clips, vertical=vertical)
+                    owner[sigk] = _clips_sig(clips, language, track)
+                    counts[sid] = len(owner[key])
+                captions_sync(pid, q)
+            q = mutate(pid, apply)
+            _, left = captions_sync(pid, q)
+            more = list(_CAP_MORE.pop(job["id"], set()))
+            tg, frc = sorted(set(left) | set(more)), False
+            if not tg or cancel.is_set():
+                break
+        return {"counts": counts, "words": words_n, "language": language}
     return fn
 
 
 @app.post("/api/projects/{pid}/captions")
 def start_captions(pid: str, body: dict = Body(default={})) -> dict:
-    load(pid)
+    p = load(pid)
+    if p.get("status") != "ready":
+        raise HTTPException(409, "O projeto ainda não está pronto.")
     if not captions.available():
         raise HTTPException(501, "Legendas automáticas não instaladas no servidor (pacote faster-whisper).")
-    targets = [t for t in (body.get("targets") or ["shorts", "main"]) if t in ("shorts", "main")]
-    lang = str(body.get("language") or "pt")[:5]
-    model = body.get("model") if body.get("model") in ("tiny", "base", "small", "medium", "large-v3") else S.whisper_model
-    job = new_job(pid, "captions", "Legendas automáticas")
-    run_job(_misc_pool, job, _captions_job(pid, targets, lang, model))
+    valid = {"main", "shorts", *(s.get("id") for s in p.get("shorts") or [])}
+    targets = [t for t in (body.get("targets") or ["shorts", "main"]) if t in valid] or ["shorts", "main"]
+    lang = _cap_lang(body.get("language"))
+    force = bool(body.get("force", True))
+    job = start_captions_job(pid, targets, lang, body.get("model"), force=force)
     return job
+
+
+@app.put("/api/projects/{pid}/captions_auto")
+def set_captions_auto(pid: str, body: dict = Body(...)) -> dict:
+    """Liga/desliga as legendas automáticas (acompanham cada edição) e escolhe o idioma."""
+    state: dict = {}
+
+    def fn(p: dict) -> None:
+        if p.get("status") != "ready":
+            raise HTTPException(409, "O projeto ainda não está pronto.")
+        on = bool(body.get("enabled", True))
+        lang = _cap_lang(body.get("language") or (p.get("captions_auto") or {}).get("language"))
+        old = p.get("captions_auto") or {}
+        p["captions_auto"] = {"enabled": on, "language": lang}
+        if on and old.get("language") != lang:
+            for sid, owner, _c, _v in _cap_seqs(p, None):
+                owner.pop(_cap_keys(sid)[2], None)
+        state["rebuilt"], state["todo"] = captions_sync(pid, p) if on else ({}, [])
+    p = mutate(pid, fn)
+    job = None
+    if state["todo"]:
+        job = start_captions_job(pid, state["todo"], p["captions_auto"]["language"])
+    return {"captions_auto": p["captions_auto"], "captions": state["rebuilt"], "jobs": [job] if job else []}
 
 
 def _thumbs_job(pid: str):
@@ -1376,13 +1620,20 @@ def start_render(pid: str, body: dict = Body(...)) -> dict:
     p = load(pid)
     if p.get("status") != "ready":
         raise HTTPException(409, "O projeto ainda não está pronto.")
-    targets = body.get("targets") or ["main"]
+    job = _queue_render(pid, body.get("targets") or ["main"], p)
+    if job is None:
+        raise HTTPException(400, "Nada para exportar.")
+    return job
+
+
+def _queue_render(pid: str, targets: list[str], p: dict | None = None) -> dict | None:
+    p = p or load(pid)
     if targets == ["all"]:
         targets = ["main"] + [s["id"] for s in p.get("shorts", []) if s.get("enabled", True)]
     valid = {"main"} | {s["id"] for s in p.get("shorts", [])}
     targets = [t for t in targets if t in valid]
     if not targets:
-        raise HTTPException(400, "Nada para exportar.")
+        return None
     job = new_job(pid, "render", f"Exportando {len(targets)} vídeo(s)")
     run_job(_render_pool, job, _render_job(pid, targets))
     return job

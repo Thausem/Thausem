@@ -121,6 +121,11 @@ def test_full_flow(client, cs2_sample):
 
     # mídia para a interface
     assert client.get(f"/api/projects/{pid}/media/video", headers={"Range": "bytes=0-99"}).status_code == 206
+    # cada versão tem o seu endereço (o player não pode ver o arquivo trocar no meio)
+    src = client.get(f"/api/projects/{pid}/media/video", params={"v": "source"}, headers={"Range": "bytes=0-"})
+    prx = client.get(f"/api/projects/{pid}/media/video", params={"v": "proxy"}, headers={"Range": "bytes=0-"})
+    assert src.status_code == prx.status_code == 206 and src.content == cs2_sample.read_bytes()
+    assert prx.content != src.content
     assert client.get(f"/api/projects/{pid}/media/filmstrip.jpg").status_code == 200
     assert client.get(f"/api/projects/{pid}/media/wave/0").status_code == 200
     r = client.get(f"/api/projects/{pid}/still", params={"t": 2, "w": 320})
@@ -213,3 +218,107 @@ def test_bad_ids_are_rejected(client):
     _login(client)
     assert client.get("/api/projects/../../etc").status_code in (400, 404)
     assert client.get("/api/projects/ZZZ").status_code in (400, 404)
+
+
+def _upload(c: TestClient, sample, **opts) -> str:
+    data = sample.read_bytes()
+    up = c.post("/api/uploads", json={"name": "partida.mp4", "size": len(data), **opts}).json()
+    off = 0
+    while off < len(data):
+        off = c.put(f"/api/uploads/{up['id']}", params={"offset": off}, content=data[off:off + up["chunk_size"]]
+                    ).json()["received"]
+    return c.post(f"/api/uploads/{up['id']}/complete", json={}).json()["id"]
+
+
+def _idle(c: TestClient, pid: str, timeout: float = 120) -> dict:
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        p = c.get(f"/api/projects/{pid}").json()
+        if not p["jobs"]:
+            return p
+        time.sleep(0.3)
+    raise AssertionError("tarefas não terminaram")
+
+
+def test_commands_and_auto_captions(client, cs2_sample, monkeypatch):
+    """Comandos e legendas automáticas que acompanham a edição (transcrição simulada)."""
+    from thausem import captions
+    calls = []
+
+    def fake_transcribe(path, track, ranges, *, language=None, initial_prompt=None, progress=None, **kw):
+        calls.append({"ranges": list(ranges), "language": language, "prompt": initial_prompt})
+        words, k = [], 0
+        for s, e in ranges:
+            t = s
+            while t + 0.3 < e:
+                words.append({"start": round(t, 3), "end": round(t + 0.3, 3), "text": f"fala{k}", "p": 0.9})
+                t += 0.5
+                k += 1
+        return words
+
+    monkeypatch.setattr(captions, "available", lambda: True)
+    monkeypatch.setattr(captions, "transcribe", fake_transcribe)
+    _login(client)
+    info = client.get("/api/info").json()
+    assert "ai" in info and info["caption_languages"]["pt"].startswith("português")
+
+    pid = _upload(client, cs2_sample, mode="cs2", format="fragmovie", duration=20, shorts_count=1,
+                  captions_auto=True, captions_language="pt")
+    assert _wait(client, pid)["status"] == "ready"
+    p = _idle(client, pid)
+    # começou sozinho depois da análise, em português e com o vocabulário do CS2
+    assert calls and calls[0]["language"] == "pt" and "Counter-Strike" in calls[0]["prompt"]
+    assert p["captions_auto"] == {"enabled": True, "language": "pt"}
+    assert p["subtitles"] and all(s["captions"] for s in p["shorts"])
+    first_main = p["subtitles"][0]["start"]
+
+    # comando: corta o começo; a legenda acompanha sem transcrever de novo
+    n = len(calls)
+    r = client.post(f"/api/projects/{pid}/command", json={"text": "tira os primeiros 2 segundos", "target": "main"})
+    d = r.json()
+    assert r.status_code == 200 and d["changed"] and d["engine"] == "local" and "apaguei" in d["reply"]
+    q = _idle(client, pid)
+    assert len(calls) == n
+    assert q["subtitles"][0]["start"] == pytest.approx(max(0.0, first_main - 2), abs=0.6)
+
+    # o navegador manda legendas velhas: as automáticas são do servidor
+    sh = q["shorts"][0]
+    stale = [{**s, "captions": []} for s in q["shorts"]]
+    client.put(f"/api/projects/{pid}", json={"shorts": stale, "subtitles": []})
+    q2 = client.get(f"/api/projects/{pid}").json()
+    assert q2["shorts"][0]["captions"] == sh["captions"] and q2["subtitles"] == q["subtitles"]
+
+    # legenda corrigida à mão: fica, mesmo mudando os cortes
+    mine = [{**sh, "captions": [{"start": 0, "end": 1, "text": "MINHA", "words": []}], "captions_edited": True}]
+    mine[0]["clips"] = [{**c, "end": c["end"] - 0.5} for c in sh["clips"]]
+    r = client.put(f"/api/projects/{pid}", json={"shorts": mine})
+    assert r.status_code == 200
+    q3 = client.get(f"/api/projects/{pid}").json()
+    assert q3["shorts"][0]["captions"][0]["text"] == "MINHA" and q3["shorts"][0]["captions_edited"]
+    back = [{**q3["shorts"][0], "captions_edited": False}]
+    r = client.put(f"/api/projects/{pid}", json={"shorts": back}).json()     # "Voltar ao automático"
+    assert r["captions"][sh["id"]][0]["text"] != "MINHA"
+    assert client.get(f"/api/projects/{pid}").json()["shorts"][0]["captions"][0]["text"] != "MINHA"
+    client.put(f"/api/projects/{pid}", json={"shorts": mine})
+
+    # outro idioma: transcreve de novo (cache separado por idioma) e devolve a legenda ao automático
+    r = client.post(f"/api/projects/{pid}/command", json={"text": "legenda em inglês em tudo", "target": "main"}).json()
+    assert r["jobs"] and not r["failed"]
+    q4 = _idle(client, pid)
+    assert calls[-1]["language"] == "en" and q4["captions_auto"]["language"] == "en"
+    assert not q4["shorts"][0].get("captions_edited") and q4["shorts"][0]["captions"][0]["text"] != "MINHA"
+    ws = server.S.projects_dir / pid
+    assert (ws / "words_0_pt.json").exists() and (ws / "words_0_en.json").exists()
+
+    # várias ordens de uma vez, e o que não deu para entender
+    r = client.post(f"/api/projects/{pid}/command",
+                    json={"text": "mais contraste e flash entre os cortes", "target": "main"}).json()
+    assert len(r["done"]) == 2 and r["project"]["color"]["contrast"] > q4["color"]["contrast"]
+    r = client.post(f"/api/projects/{pid}/command", json={"text": "faz um café pra mim", "ai": "off"}).json()
+    assert not r["changed"] and r["unknown"] and "Não entendi" in r["reply"]
+    assert client.post(f"/api/projects/{pid}/command", json={"text": "  "}).status_code == 400
+
+    # desligar as legendas automáticas
+    r = client.put(f"/api/projects/{pid}/captions_auto", json={"enabled": False}).json()
+    assert r["captions_auto"]["enabled"] is False
+    assert client.delete(f"/api/projects/{pid}").json()["ok"]

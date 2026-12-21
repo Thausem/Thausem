@@ -19,7 +19,6 @@ Etapa 2 — final. Junta os segmentos (vídeo copiado, sem perda) e mixa o áudi
 
 from __future__ import annotations
 
-import math
 import os
 import re
 import shutil

@@ -86,7 +86,7 @@ def load_settings() -> Settings:
         max_upload_gb=_float("THAUSEM_MAX_UPLOAD_GB", 20.0),
         project_ttl_days=_float("THAUSEM_PROJECT_TTL_DAYS", 0.0),
         encoder=os.environ.get("THAUSEM_ENCODER", "auto"),
-        whisper_model=os.environ.get("THAUSEM_WHISPER_MODEL", "base"),
+        whisper_model=os.environ.get("THAUSEM_WHISPER_MODEL", "small"),
         whisper_device=os.environ.get("THAUSEM_WHISPER_DEVICE", "auto"),
         render_workers=max(1, _int("THAUSEM_RENDER_WORKERS", 1)),
         analysis_workers=max(1, _int("THAUSEM_ANALYSIS_WORKERS", 1)),

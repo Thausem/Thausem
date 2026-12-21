@@ -95,6 +95,23 @@ Para uma imagem menor, sem legendas (cerca de 300 MB a menos):
 docker compose build --build-arg WITH_CAPTIONS=0
 ```
 
+O padrão é o modelo `small`, o mínimo recomendado para português. As
+legendas em PT-BR vêm marcadas ao criar cada projeto.
+
+### Comandos livres com a IA (opcional)
+
+A barra de comandos funciona sem internet para os pedidos comuns. Para
+entender pedidos livres, coloque uma chave da API da Anthropic no `.env` e
+reinicie:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+docker compose up -d
+```
+
+Só o texto do comando e um resumo do projeto vão para a Anthropic, nunca o
+vídeo. `THAUSEM_AI=off` desliga a IA mesmo com a chave no `.env`.
+
 ## 6. Backup
 
 ```bash

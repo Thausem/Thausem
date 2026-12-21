@@ -24,7 +24,40 @@ HALLUCINATIONS = (
     "obrigado por assistir", "obrigada por assistir", "legendas pela comunidade", "amara.org",
     "inscreva-se", "se inscreva", "legenda adriana", "legendado por", "tradução e legendas",
     "thanks for watching", "thank you for watching", "subtitles by", "please subscribe",
+    "legendas por", "legenda por", "transcrição por", "obrigado pela atenção", "até o próximo vídeo",
+    "www.", ".com.br", "[música]", "(música)", "♪",
 )
+
+# Contexto para o Whisper: vocabulário de cada jogo, com a grafia e a pontuação
+# que queremos na legenda. Melhora bastante nomes de armas, objetivos e gírias.
+PROMPTS = {
+    "pt": {
+        "cs2": ("Partida de Counter-Strike 2 em português. Ace, clutch, headshot, AWP, AK, M4, Deagle, "
+                "bomba plantada, defusa, rush no B, mid, smoke, flash, molotov, eco, full buy, rifle, "
+                "um contra três, last, boa, que tiro!"),
+        "lol": ("Partida de League of Legends em português. Barão, dragão, Arauto, torre, inibidor, Nexus, "
+                "gank, jungle, mid, top, bot, suporte, ADC, ultimate, flash, ignite, double kill, triple kill, "
+                "quadra kill, pentakill, teamfight, farm, ward, outplay. Que jogada!"),
+        "free": "Gameplay comentado em português do Brasil. Que jogada! Boa, vamos lá.",
+    },
+    "en": {
+        "cs2": "Counter-Strike 2 match. Ace, clutch, headshot, AWP, AK, M4, Deagle, bomb planted, defuse, eco.",
+        "lol": "League of Legends match. Baron, dragon, Herald, tower, inhibitor, gank, jungle, pentakill.",
+        "free": "Gameplay commentary. Let's go!",
+    },
+    "es": {
+        "cs2": "Partida de Counter-Strike 2. Ace, clutch, headshot, AWP, AK, bomba, defusar, eco.",
+        "lol": "Partida de League of Legends. Barón, dragón, Heraldo, torre, inhibidor, gank, pentakill.",
+        "free": "Gameplay comentado en español. ¡Qué jugada!",
+    },
+}
+
+
+def prompt_for(mode: str | None, language: str | None) -> str | None:
+    by_lang = PROMPTS.get((language or "").lower()[:2])
+    if not by_lang:
+        return None
+    return by_lang.get(mode or "free") or by_lang.get("free")
 
 
 def available() -> bool:
@@ -90,10 +123,12 @@ def subtract(ranges: list[tuple[float, float]], covered: list[tuple[float, float
 
 def transcribe(path: str | Path, track: int, ranges: list[tuple[float, float]], *, model: str = "base",
                device: str = "auto", language: str | None = "pt", cache_dir: str | Path,
+               initial_prompt: str | None = None,
                progress: Callable[[float], None] | None = None,
                cancel: threading.Event | None = None) -> list[dict]:
     """Palavras com tempo na origem: [{start, end, text, p}]."""
     m = load_model(model, device, cache_dir)
+    prompt_l = (initial_prompt or "").lower()
     total = sum(e - s for s, e in ranges) or 1.0
     done = 0.0
     words: list[dict] = []
@@ -105,12 +140,15 @@ def transcribe(path: str | Path, track: int, ranges: list[tuple[float, float]], 
             done += e - s
             continue
         segments, _info = m.transcribe(audio, language=language or None, word_timestamps=True,
+                                       initial_prompt=initial_prompt or None,
                                        vad_filter=True, condition_on_previous_text=False,
                                        beam_size=5, no_speech_threshold=0.6)
         for seg in segments:
             text = (seg.text or "").strip().lower()
             if not text or any(h in text for h in HALLUCINATIONS):
                 continue
+            if prompt_l and len(text) > 18 and text.strip(" .!?") in prompt_l:
+                continue          # o Whisper repetindo o contexto num trecho sem fala
             if seg.no_speech_prob > 0.6 and seg.avg_logprob < -0.8:
                 continue
             for w in seg.words or []:

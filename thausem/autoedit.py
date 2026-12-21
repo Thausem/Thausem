@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .analysis import Analysis, color_stats, dead_mask, kill_events, ranges, score as compute_score
-from .profiles import PLATFORMS, SHORT_PLATFORMS, Format, Profile, get_profile, short_rule
-from .retime import clip_out_length, timeline_length
+from .profiles import SHORT_PLATFORMS, Format, Profile, get_profile, short_rule
+from .retime import timeline_length
 
 
 def _id() -> str:
@@ -878,3 +878,25 @@ def fit_exact(timeline: list[dict], target: float, duration: float) -> None:
         else:
             c = min(cands, key=lambda x: x["score"])
             c["end"] = round(max(c["start"] + 0.5, c["end"] + diff), 3)
+
+
+def apply_edit(p: dict, edit: dict, keep_user: bool = True) -> None:
+    """Aplica uma pré-edição nova, preservando o que é do usuário (música, faixas, marcadores)."""
+    old_audio = p.get("audio") or {}
+    p.update({k: edit[k] for k in ("mode", "mode_label", "format", "format_label", "target_duration", "timeline",
+                                   "shorts", "color", "color_auto", "color_look", "curve", "events", "kills",
+                                   "dead", "warnings")})
+    audio = dict(edit["audio"])
+    if keep_user and old_audio:
+        for k in ("music_volume", "music_offset", "ducking"):
+            if k in old_audio:
+                audio[k] = old_audio[k]
+        if old_audio.get("tracks"):
+            audio["tracks"] = old_audio["tracks"]
+    p["audio"] = audio
+    if p.get("lut"):
+        p["color"]["lut"] = True
+    p["subtitles"] = []
+    for k in ("subtitles_edited", "subtitles_sig"):    # a edição nova invalida as legendas do principal
+        p.pop(k, None)
+    p["edit_version"] = int(p.get("edit_version", 0)) + 1

@@ -104,7 +104,8 @@ const S = {
   selText: null, selSfx: null, selKind: null, pickZoom: null, logoImg: null, xf: null, frz: null, textHits: [], viewXf: null,
   textDrag: null, sbDrag: null, lastT: null, sfx: {},
 };
-const EDIT_KEYS = ["timeline", "shorts", "color", "audio", "export", "markers", "subtitles", "texts", "sfx_marks", "logo"];
+const EDIT_KEYS = ["timeline", "shorts", "color", "audio", "export", "markers", "subtitles", "subtitles_edited", "texts",
+  "sfx_marks", "logo"];
 const DERIVED_KEYS = ["mode", "mode_label", "format", "format_label", "target_duration", "options", "curve",
   "events", "kills", "dead", "warnings", "color_auto", "color_look"];
 const PLATFORM_ORDER = ["tiktok", "reels", "shorts", "tiktok60"];
@@ -240,7 +241,9 @@ function saveNow() {
   const body = Object.fromEntries(EDIT_KEYS.map(k => [k, p[k]]));
   body.name = p.name;
   if (S.saveDerived) { body.derived = derived(); S.saveDerived = false; }
+  body.subtitles_edited = !!p.subtitles_edited;
   S.savingPromise = api("PUT", `/api/projects/${p.id}`, body)
+    .then(r => applyServerCaptions(p, r))
     .catch(e => { S.dirty = true; if (body.derived) S.saveDerived = true; toast(`Não consegui salvar: ${e.message}`, true); })
     .finally(() => { S.saving = false; if (S.saveAgain) { S.saveAgain = false; saveNow(); } });
   return S.savingPromise;
@@ -282,8 +285,15 @@ async function boot() {
     S.sfx = prof.sfx || {};
     if (document.fonts) document.fonts.load("40px Anton").then(requestDraw).catch(() => {});
     $("#pathBox").classList.toggle("hidden", !info.allow_local_paths);
+    $("#newCaps").disabled = !info.captions;
+    if (!info.captions) {
+      $("#newCaps").checked = false;
+      $("#newCapsBox").title = "As legendas automáticas não estão instaladas neste servidor (pacote faster-whisper).";
+      $("#newCapsBox").classList.add("muted");
+    }
     $("#serverInfo").textContent = `Thausem ${info.version} · ${info.ffmpeg} · vídeo: ${info.encoder} · ` +
-      `legendas automáticas: ${info.captions ? `sim (${info.whisper_model})` : "não instaladas"} · envio até ${info.max_upload_gb} GB`;
+      `legendas automáticas: ${info.captions ? `sim (${info.whisper_model})` : "não instaladas"} · ` +
+      `comandos: ${info.ai && info.ai.available ? "entendedor local + IA (Claude)" : "entendedor local"} · envio até ${info.max_upload_gb} GB`;
     renderHomeCards();
     route();
   } catch (e) {
@@ -371,6 +381,7 @@ function newOptions() {
   return {
     mode: S.newMode, format: S.newFmt, duration: d > 0 ? d : null,
     shorts_count: clamp(parseInt($("#newShorts").value, 10) || 0, 0, 8), tiktok60: $("#newTiktok60").checked,
+    captions_auto: !!(S.info && S.info.captions) && $("#newCaps").checked, captions_language: "pt",
   };
 }
 const nameFromFile = n => n.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 120) || "Projeto";
@@ -552,8 +563,13 @@ function enterEditor() {
   p.texts = p.texts || [];
   p.sfx_marks = p.sfx_marks || [];
   p.color = p.color || { ...S.neutral };
+  p.subtitles_edited = !!p.subtitles_edited;
+  for (const s of p.shorts) s.captions_edited = !!s.captions_edited;
+  p.captions_auto = p.captions_auto || { enabled: false, language: "pt" };
   S.derived = null;
   S.selText = S.selSfx = S.pickZoom = null;
+  hideCmdReply();
+  renderCmdChips();
   S.xf = null;
   loadLogo();
   setupTopControls();
@@ -574,7 +590,7 @@ function enterEditor() {
 function loadMedia() {
   const p = P(), base = `/api/projects/${p.id}/media`;
   const v = video();
-  v.src = `${base}/video`;
+  v.src = `${base}/video?v=${p.media && p.media.proxy ? "proxy" : "source"}`;
   v.load();
   const fm = p.media && p.media.filmstrip;
   if (fm) {
@@ -678,6 +694,7 @@ function selectSeq(id, render = true) {
   S.seqCache = null;
   S.T = 0;
   updateSeqBadge();
+  renderCmdChips();
   resizeScreen();
   if (render) renderPanels();
   drawTimeline();
@@ -2799,26 +2816,75 @@ function shortCard(s) {
 
 function renderCaptions() {
   const p = P(), info = S.info, subs = p.subtitles || [];
+  const auto = p.captions_auto || { enabled: false, language: "pt" };
+  const langs = info.caption_languages || { pt: "português (Brasil)", en: "inglês", es: "espanhol" };
   const models = ["tiny", "base", "small", "medium", "large-v3"];
   const rows = subs.map((c, i) => `<div class="cap-row"><span class="muted">${fmt(c.start)}</span><input type="text" data-mcap="${i}" value="${esc(c.text)}"></div>`).join("");
   $("#tab-captions").innerHTML = `
     ${!info.captions ? '<div class="warnbox">Legendas automáticas não estão instaladas neste servidor (pacote <b>faster-whisper</b>). Veja o README.</div>' : ""}
+    <label class="check"><input type="checkbox" id="capAuto" data-act="capAuto" ${auto.enabled ? "checked" : ""} ${info.captions ? "" : "disabled"}>
+      <b>Legendas automáticas</b> — acompanham cada corte, comando e pré-edição</label>
     <div class="row gap">
-      <label class="small muted">Idioma da fala <select id="capLang">${[["pt", "Português"], ["en", "Inglês"], ["es", "Espanhol"]].map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+      <label class="small muted">Idioma da fala <select id="capLang" data-act="capLang">${Object.entries(langs).map(([k, v]) => `<option value="${k}" ${k === (auto.language || "pt") ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
       <label class="small muted">Modelo <select id="capModel">${models.map(m => `<option value="${m}" ${m === info.whisper_model ? "selected" : ""}>${m}</option>`).join("")}</select></label>
     </div>
-    <label class="check small"><input type="checkbox" id="capShorts" checked> Cortes verticais (queimadas no vídeo)</label>
+    <div class="box" id="capStates">${capStatesHtml()}</div>
+    <label class="check small"><input type="checkbox" id="capShorts" checked> Cortes verticais (gravadas no vídeo)</label>
     <label class="check small"><input type="checkbox" id="capMain" checked> Vídeo principal (arquivo .srt)</label>
-    <div class="row gap"><button class="btn primary" data-act="genCaps" ${info.captions ? "" : "disabled"}>Gerar legendas</button></div>
+    <div class="row gap"><button class="btn primary" data-act="genCaps" ${info.captions ? "" : "disabled"}>${subs.length || (p.shorts || []).some(s => (s.captions || []).length) ? "Gerar de novo agora" : "Gerar legendas"}</button></div>
     <div id="capJob"></div>
-    <p class="hint">Transcreve só a fala que está nos cortes. Modelos maiores erram menos e demoram mais (sem placa de vídeo, use base ou small). Se gravou o microfone em faixa separada, marque a faixa como Voz na aba Áudio.</p>
+    <p class="hint">Transcreve só a fala que entra nos vídeos e guarda o resultado: ao cortar ou refazer a edição, as legendas se ajustam sozinhas e só o trecho novo é transcrito. Se você corrigir uma legenda à mão, ela deixa de ser refeita (dá para voltar ao automático). O modelo <b>small</b> é o melhor custo-benefício para português sem placa de vídeo; <b>medium</b> erra menos e demora mais. Se gravou o microfone em faixa separada, marque a faixa como Voz na aba Áudio.</p>
     <h4>Vídeo principal</h4>
     ${subs.length ? `<div class="row gap"><a class="btn small" href="/api/projects/${p.id}/subtitles.srt">Baixar .srt</a>
-        <label class="check small"><input type="checkbox" data-bind="export.burn_captions" ${exportCfg().burn_captions ? "checked" : ""}> Queimar no vídeo</label></div>
+        <label class="check small"><input type="checkbox" data-bind="export.burn_captions" ${exportCfg().burn_captions ? "checked" : ""}> Gravar no vídeo</label></div>
         <div class="cap-list">${rows}</div>`
-      : '<p class="hint">Ainda sem legendas.</p>'}
-    <p class="hint">No YouTube é melhor enviar o .srt como legenda (ajuda a busca e quem assiste sem som); queimar no vídeo é opcional. O .srt também sai junto com o vídeo exportado.</p>`;
+      : `<p class="hint">${auto.enabled && info.captions ? "Ainda sem fala transcrita no vídeo principal." : "Ainda sem legendas."}</p>`}
+    <p class="hint">No YouTube é melhor enviar o .srt como legenda (ajuda a busca e quem assiste sem som); gravar no vídeo é opcional. O .srt também sai junto com o vídeo exportado. Nos verticais a legenda é gravada no vídeo, em blocos curtos de até 3 palavras.</p>`;
   renderJobs();
+}
+
+/* Estado de cada legenda: automática (acompanha as edições), editada à mão ou manual. */
+function capStatesHtml() {
+  const p = P(), auto = p.captions_auto || {};
+  const state = (label, edited, sid, n) => `<div class="cap-state"><span>${esc(label)}</span><span class="muted">${n} legenda(s)</span>` +
+    (!auto.enabled ? '<span class="tag">manual</span>'
+      : edited ? `<span class="tag hand">editada à mão</span><button class="btn small" data-act="capReauto" ${sid ? `data-sid="${sid}"` : ""} title="Volta a refazer esta legenda sozinha a cada edição (perde as correções)">Voltar ao automático</button>`
+        : '<span class="tag auto">automática</span>') + "</div>";
+  return state("Vídeo principal (.srt)", p.subtitles_edited, null, (p.subtitles || []).length) +
+    (p.shorts || []).map(s => state(`${platLabel(s.platform)} · ${s.name || "corte"}`, s.captions_edited, s.id, (s.captions || []).length)).join("");
+}
+function updateCapStates() { const el = $("#capStates"); if (el) el.innerHTML = capStatesHtml(); }
+
+/* Legendas que o servidor refez depois de uma edição (as automáticas acompanham os cortes). */
+function applyServerCaptions(p, r) {
+  if (!r || P() !== p) return;
+  let n = 0;
+  for (const [sid, caps] of Object.entries(r.captions || {})) {
+    if (sid === "main") { if (!p.subtitles_edited) { p.subtitles = caps; n++; } continue; }
+    const s = (p.shorts || []).find(x => x.id === sid);
+    if (s && !s.captions_edited) { s.captions = caps; n++; }
+  }
+  for (const j of r.jobs || []) watchJob(j);
+  if (n) { requestDraw(); refreshCaptionViews(); }
+}
+function refreshCaptionViews() {
+  const a = document.activeElement;
+  if (a && a.dataset && (a.dataset.cap !== undefined || a.dataset.mcap !== undefined)) return;   // alguém digitando
+  if ($("#tab-captions").classList.contains("on")) renderCaptions();
+  if ($("#tab-shorts").classList.contains("on")) renderShorts();
+}
+async function setCaptionsAuto() {
+  const p = P(), enabled = $("#capAuto").checked, language = $("#capLang").value;
+  await flushSave();
+  try {
+    const r = await api("PUT", `/api/projects/${p.id}/captions_auto`, { enabled, language });
+    p.captions_auto = r.captions_auto;
+    applyServerCaptions(p, r);
+    const names = S.info.caption_languages || {};
+    toast(enabled ? `Legendas automáticas em ${names[language] || language}: acompanham as edições.`
+      : "Legendas automáticas desligadas: as atuais ficam como estão.");
+  } catch (e) { toast(e.message, true); }
+  renderCaptions();
 }
 
 function renderPublish() {
@@ -2915,7 +2981,6 @@ function renderJobs() {
 async function watchJob(job, onDone) {
   if (S.jobs[job.id] && S.jobs[job.id].watching) return;
   S.jobs[job.id] = { ...job, watching: true };
-  if (job.kind === "captions") S.holdSave++;
   renderJobs();
   try {
     for (;;) {
@@ -2931,14 +2996,12 @@ async function watchJob(job, onDone) {
         else if (j.status === "done") toast(`${j.label}: pronto.`);
         else toast(`${j.label}: cancelado.`);
         delete S.jobs[job.id];
-        if (job.kind === "captions") { S.holdSave--; job._released = true; }
         if (P() && P().id === j.project) await refreshFromServer(j.kind, j.status);
         if (onDone) onDone(j);
         break;
       }
     }
   } finally {
-    if (job.kind === "captions" && !job._released) S.holdSave--;
     delete S.jobs[job.id];
     renderJobs();
   }
@@ -2952,15 +3015,16 @@ async function refreshFromServer(kind, status) {
   p.outputs = q.outputs || [];
   p.thumbnails = q.thumbnails || [];
   if (kind === "thumbnails") S.thumbVer++;
-  if (kind === "captions" && status === "done") {
-    p.subtitles = q.subtitles || [];
-    for (const s of p.shorts || []) {
-      const t = (q.shorts || []).find(x => x.id === s.id);
-      if (t) s.captions = t.captions || [];
+  if (kind === "captions") {
+    p.captions_auto = q.captions_auto || p.captions_auto;
+    if (status === "done") {
+      // o que foi editado à mão aqui depois de a tarefa começar fica como está
+      if (!p.subtitles_edited || !q.subtitles_edited) { p.subtitles = q.subtitles || []; p.subtitles_edited = !!q.subtitles_edited; }
+      for (const s of p.shorts || []) {
+        const t = (q.shorts || []).find(x => x.id === s.id);
+        if (t && (!s.captions_edited || !t.captions_edited)) { s.captions = t.captions || []; s.captions_edited = !!t.captions_edited; }
+      }
     }
-    saveSoon(200);
-  } else if (kind === "captions") {
-    saveSoon(200);
   }
   if (kind === "render") renderExport();
   else if (kind === "thumbnails") renderPublish();
@@ -2999,6 +3063,118 @@ function retimeCaption(cap, text) {
     const o = { start: +t.toFixed(3), end: +(t + d).toFixed(3), text: w };
     t += d;
     return o;
+  });
+}
+
+/* ------------------------------------------------------ barra de comandos */
+const CMD_CHIPS = {
+  main: ["mais contraste", "câmera lenta nos abates", "flash entre os cortes", "legenda em português",
+    "som da voz mais alto", "deixa com 8 minutos", "escurece o final"],
+  short: ["fundo desfocado", "legenda em português", "deixa com 30 segundos", "zoom no abate",
+    "texto \"QUE JOGADA\" no começo", "música mais baixa"],
+  free: ["mais contraste", "deixa com 1 minuto", "legenda em português", "tira os primeiros 5 segundos"],
+};
+function renderCmdChips() {
+  const el = $("#cmdChips");
+  if (!el || !P()) return;
+  const list = S.seq !== "main" ? CMD_CHIPS.short : P().mode === "free" ? CMD_CHIPS.free : CMD_CHIPS.main;
+  el.innerHTML = list.map(t => `<button type="button" data-cmd="${esc(t)}">${esc(t)}</button>`).join("");
+}
+function hideCmdReply() { const r = $("#cmdReply"); if (r) { r.classList.add("hidden"); r.innerHTML = ""; } }
+function showCmdReply(r) {
+  const el = $("#cmdReply");
+  const li = a => a.map(x => `<li>${esc(x)}</li>`).join("");
+  const failed = r.failed || [];
+  const bad = !(r.done || []).length && !(r.client || []).length;
+  el.className = `cmd-reply ${bad ? "err" : failed.length || (r.unknown || []).length ? "info" : ""}`;
+  let html = `<button class="x" type="button" data-cmdclose title="Fechar">✕</button>`;
+  html += `<div>${esc(r.reply || "")}</div>`;
+  if ((r.done || []).length > 1 && r.engine === "ai") html += `<ul>${li(r.done)}</ul>`;
+  if (failed.length) html += `<ul class="fail">${li(failed)}</ul>`;
+  if ((r.unknown || []).length && (r.done || []).length) html += `<div class="fail">Não entendi: ${esc(r.unknown.join("; "))}</div>`;
+  const meta = [];
+  if (r.engine === "ai") meta.push("interpretado pela IA (Claude)");
+  if (r.note) meta.push(r.note);
+  if ((r.done || []).length) meta.push("Ctrl+Z desfaz o comando inteiro");
+  if (meta.length) html += `<div class="meta">${esc(meta.join(" · "))}</div>`;
+  el.innerHTML = html;
+}
+async function runCommand(text) {
+  const p = P();
+  text = (text || "").trim();
+  if (!p || p.status !== "ready" || !text || S.cmdBusy) return;
+  S.cmdHist = (S.cmdHist || []).filter(t => t !== text);
+  S.cmdHist.push(text);
+  if (S.cmdHist.length > 50) S.cmdHist.shift();
+  S.cmdIdx = S.cmdHist.length;
+  try { localStorage.setItem("thausem.cmdHist", JSON.stringify(S.cmdHist)); } catch { /* sem armazenamento */ }
+  S.cmdBusy = true;
+  $("#cmdBar").classList.add("busy-cmd");
+  $("#cmdGo").disabled = true;
+  const el = $("#cmdReply");
+  el.className = "cmd-reply info";
+  el.textContent = "Aplicando…";
+  pause();
+  try {
+    await flushSave();
+    const before = snapshot();
+    const r = await api("POST", `/api/projects/${p.id}/command`, { text, target: S.seq, t: S.T || 0, sel: S.sel });
+    if (P() !== p) return;
+    if (r.project) {
+      const q = r.project;
+      for (const k of [...EDIT_KEYS, ...DERIVED_KEYS, "edit_version", "captions_auto"]) if (k in q) p[k] = q[k];
+      p.subtitles_edited = !!q.subtitles_edited;
+      for (const s of p.shorts || []) s.captions_edited = !!s.captions_edited;
+      if (r.changed && snapshot().e !== before.e) pushHist(before);
+      S.derived = null;
+      if (S.seq !== "main" && !curShort()) S.seq = "main";
+      if (S.sel && !selClip()) S.sel = null;
+      S.selText = S.selSfx = null;
+      S.publish = null;
+      setupTopControls();
+      updateColorFilter();
+      updateSeqBadge();
+      resizeScreen();
+      changed({ save: false });
+    }
+    for (const a of r.client || []) {
+      if (a === "undo") undo();
+      else if (a === "redo") redo();
+      else if (a === "shorts" && S.seq === "main") switchTab("shorts");
+    }
+    for (const j of r.jobs || []) {
+      watchJob(j);
+      if (j.kind === "render") switchTab("export");
+    }
+    if ((r.client || []).length && !(r.done || []).length) {
+      r.reply = r.client.includes("undo") ? "Desfeito." : r.client.includes("redo") ? "Refeito." : r.reply;
+    }
+    showCmdReply(r);
+    $("#cmdInput").value = "";
+  } catch (e) {
+    showCmdReply({ reply: e.message, failed: [], done: [] });
+  } finally {
+    S.cmdBusy = false;
+    $("#cmdBar").classList.remove("busy-cmd");
+    $("#cmdGo").disabled = false;
+  }
+}
+function bindCommandBar() {
+  try { S.cmdHist = JSON.parse(localStorage.getItem("thausem.cmdHist") || "[]").slice(-50); } catch { S.cmdHist = []; }
+  S.cmdIdx = S.cmdHist.length;
+  $("#cmdBar").addEventListener("submit", e => { e.preventDefault(); runCommand($("#cmdInput").value); });
+  $("#cmdInput").addEventListener("keydown", e => {
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (!S.cmdHist.length) return;
+      e.preventDefault();
+      S.cmdIdx = clamp(S.cmdIdx + (e.key === "ArrowUp" ? -1 : 1), 0, S.cmdHist.length);
+      e.target.value = S.cmdHist[S.cmdIdx] || "";
+    } else if (e.key === "Escape") { e.target.value = ""; e.target.blur(); hideCmdReply(); }
+  });
+  $("#cmdOut").addEventListener("click", e => {
+    if (e.target.closest("[data-cmdclose]")) { hideCmdReply(); return; }
+    const chip = e.target.closest("[data-cmd]");
+    if (chip) { $("#cmdInput").value = chip.dataset.cmd; $("#cmdInput").focus(); }
   });
 }
 
@@ -3300,7 +3476,20 @@ async function onAction(act, el, ev) {
       if ($("#capShorts").checked) targets.push("shorts");
       if ($("#capMain").checked) targets.push("main");
       if (!targets.length) return toast("Marque onde gerar as legendas.", true);
-      await startJob(`/api/projects/${p.id}/captions`, { targets, language: $("#capLang").value, model: $("#capModel").value }, "Legendas");
+      const hand = (targets.includes("main") && p.subtitles_edited) ||
+        (targets.includes("shorts") && (p.shorts || []).some(s => s.captions_edited));
+      if (hand && !confirm("Você editou legendas à mão. Gerar de novo substitui essas edições. Continuar?")) return;
+      if (targets.includes("main")) p.subtitles_edited = false;
+      if (targets.includes("shorts")) for (const s of p.shorts || []) s.captions_edited = false;
+      await startJob(`/api/projects/${p.id}/captions`, { targets, language: $("#capLang").value, model: $("#capModel").value, force: true }, "Legendas");
+      break;
+    }
+    case "capReauto": {
+      checkpoint();
+      if (sid) { const s = p.shorts.find(x => x.id === sid); if (s) s.captions_edited = false; }
+      else p.subtitles_edited = false;
+      changed();
+      toast("Legenda de volta ao automático: ela vai acompanhar as edições.");
       break;
     }
     case "loadPublish":
@@ -3362,6 +3551,7 @@ async function uploadAsset(kind, file) {
 
 /* ------------------------------------------------------------- eventos */
 function bindAll() {
+  bindCommandBar();
   // Login
   $("#loginForm").addEventListener("submit", async e => {
     e.preventDefault();
@@ -3502,14 +3692,15 @@ function bindAll() {
     if (el.dataset.exp) { if (el.checked) S.expSel.add(el.dataset.exp); else S.expSel.delete(el.dataset.exp); return; }
     if (el.dataset.cap !== undefined) {
       const s = P().shorts.find(x => x.id === el.dataset.sid), c = s && s.captions[+el.dataset.cap];
-      if (c) { retimeCaption(c, el.value.trim()); commitField(el); requestDraw(); }
+      if (c) { retimeCaption(c, el.value.trim()); s.captions_edited = true; commitField(el); requestDraw(); updateCapStates(); }
       return;
     }
     if (el.dataset.mcap !== undefined) {
       const c = P().subtitles[+el.dataset.mcap];
-      if (c) { c.text = el.value.trim(); c.words = []; commitField(el); requestDraw(); }
+      if (c) { c.text = el.value.trim(); c.words = []; P().subtitles_edited = true; commitField(el); requestDraw(); updateCapStates(); }
       return;
     }
+    if (el.dataset.act === "capAuto" || el.dataset.act === "capLang") { setCaptionsAuto(); return; }
     if (el.dataset.bind) applyBind(el, true);
   });
   panel.addEventListener("dblclick", e => {
@@ -3603,6 +3794,7 @@ function bindAll() {
     if (typing || mod || e.altKey) return;
     if (!P() || P().status !== "ready" || $("#editor").classList.contains("hidden")) return;
     const k = e.key;
+    if (k === "/") { e.preventDefault(); $("#cmdInput").focus(); return; }
     if (k === " ") { e.preventDefault(); togglePlay(); }
     else if (k === "ArrowLeft") { e.preventDefault(); step(e.shiftKey ? -1 : -1 / frameRate()); }
     else if (k === "ArrowRight") { e.preventDefault(); step(e.shiftKey ? 1 : 1 / frameRate()); }

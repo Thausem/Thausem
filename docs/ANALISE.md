@@ -192,6 +192,45 @@ Tudo isso aparece na **faixa da sequência**: o vídeo no tempo final, com os
 clipes, os textos e os efeitos, para arrastar e ver o resultado sem fazer
 contas de câmera lenta ou de quadro congelado.
 
+### 4.7 Comandos e legendas automáticas em PT-BR
+
+**Comandos.** Boa parte das correções que um editor faz depois de assistir é
+dita em uma frase: "mais contraste", "o começo tá lento, tira 5 segundos",
+"câmera lenta no ACE". A barra de comandos aceita essas frases e aplica a mesma
+edição que os botões fariam, com Ctrl+Z desfazendo o comando inteiro.
+
+- **Entendedor local (offline):** regras para português informal, com
+  sinônimos, números por extenso ("vinte e cinco segundos"), tempos ("1:20",
+  "um minuto e meio"), vários pedidos na mesma frase e o alvo ("no TikTok",
+  "nos cortes", "em tudo"). Cobre os ajustes do dia a dia: duração, cor, som,
+  cortes, câmera lenta, congelar, transições, textos, efeitos, enquadramento
+  dos verticais, legendas, logo e exportação.
+- **IA opcional (Claude):** o que o entendedor local não entende vai para o
+  Claude com um resumo do projeto. A resposta vem num formato fechado (só as
+  operações que o editor conhece) e passa pela mesma validação. Sem
+  credencial, tudo funciona só com o entendedor local.
+- **O editor confere tudo:** cada operação tem limites (velocidade 0,1–8×,
+  zoom 1–3×, cor dentro da faixa), e o que não dá para fazer volta como aviso
+  em português, sem mudar nada.
+
+**Legendas em PT-BR.** Legendas aumentam o tempo assistido nos verticais
+(metade dos Reels é vista sem som) e o `.srt` ajuda a busca do YouTube. Por
+isso elas são automáticas desde a criação do projeto:
+
+- **Modelo:** `small` por padrão. O `base` errava demais em português, e o
+  `medium` só vale a pena com placa de vídeo.
+- **Vocabulário do jogo:** o Whisper recebe um contexto com os termos de cada
+  modo (AWP, clutch, defusar; Barão, Arauto, gank), para escrever esses termos
+  do jeito certo. Trechos em que o modelo só repete esse contexto, sem fala,
+  são descartados.
+- **Acompanham a edição:** as palavras ficam guardadas com o tempo da
+  gravação original, por idioma. Depois de qualquer corte, mudança de
+  velocidade, comando ou nova pré-edição, as legendas são recalculadas na hora
+  a partir delas. Só um trecho que ainda não entrou em nenhum vídeo vai para
+  a transcrição.
+- **A correção manual manda:** uma legenda editada à mão deixa de ser
+  recalculada até você escolher "Voltar ao automático".
+
 ---
 
 ## 5. Como o editor "enxerga" o vídeo
@@ -261,7 +300,7 @@ escolhido.
 
 ## 7. Como foi verificado
 
-- **88 testes automáticos** (Python 3.12 e 3.13) com vídeos sintéticos de
+- **Testes automáticos** (Python 3.12 e 3.13) com vídeos sintéticos de
   abates em tempos conhecidos:
   - **análise:** detecção de todos os abates; rounds 2K/3K e o limite de 5;
   - **corte:** duração exata em todos os modos e durações; faixas verticais
@@ -277,9 +316,23 @@ escolhido.
     mão, logo dentro da área segura; uma exportação com tudo junto sai com a
     duração exata, áudio e vídeo do mesmo tamanho, abre do preto e mostra o
     logo no canto certo.
+  - **comandos:** dezenas de frases (todas as do README) viram as operações
+    certas; cada operação muda o projeto como esperado; a IA é testada com um
+    cliente simulado, sem rede;
+  - **legendas automáticas:** começam sozinhas depois da análise, acompanham
+    um corte sem transcrever de novo, não são sobrescritas por uma cópia
+    atrasada do navegador, respeitam a correção à mão e trocam de idioma
+    (transcrição simulada).
+- **Legendas com fala em português:** um vídeo de teste com narração
+  sintética (voz pt-BR do Piper) misturada ao som do jogo, transcrito com o
+  modelo `small`. As frases saíram reconhecíveis, com erros em palavras que a
+  voz sintética pronuncia mal. Depois do comando "tira os primeiros 2
+  segundos", todas as legendas se adiantaram 2 s, sem nova transcrição.
 - **Interface no navegador (Playwright):** envio, análise, edição, cor,
   verticais, legendas, publicação e exportação, sem erros no console. No
-  layout de celular também.
+  layout de celular também. Na barra de comandos: um comando duplo, Ctrl+Z
+  voltando tudo, legendas seguindo um corte, frase não entendida, histórico
+  com ↑, e uma legenda corrigida à mão marcada como editada.
 - **Imagem Docker:** fluxo completo dentro do container e atrás do Caddy com
   HTTPS:
   - análise de um vídeo de 90 s (640×360) em ~9 s;
@@ -305,7 +358,17 @@ escolhido.
   aparece na prévia ao vivo. Use **E** (quadro exato) para ver o resultado
   final. O Safari não aplica filtros no canvas, então lá a prévia sai sem cor.
 - **Render na CPU.** Funciona, mas é mais lento que com NVENC. As legendas na
-  CPU são mais rápidas com `base` ou `small`.
+  CPU levam mais ou menos o tempo da fala transcrita com `small` (o modelo,
+  ~460 MB, é baixado no primeiro uso).
+- **Legendas não testadas com voz humana.** O teste com fala usou voz
+  sintética. Gírias, nomes de jogadores e várias pessoas falando ao mesmo
+  tempo no Discord podem sair com erros; a correção é feita à mão na aba
+  Legendas.
+- **Comandos.** O entendedor local cobre os pedidos comuns, mas não entende
+  frases vagas ("o meio tá arrastado"); essas precisam da IA ligada.
+  Cor e som valem para o projeto inteiro, não para um corte só. A IA não foi
+  testada contra a API de verdade neste ambiente (sem credencial), só com um
+  cliente simulado.
 
 ---
 
