@@ -332,10 +332,11 @@ def analyze(path: str | Path, info: dict, profiles: list[Profile],
         offsets.append((name, y, w, h))
         y += h
 
-    cmd = [media.ffmpeg_bin(), "-v", "error", "-hwaccel", "auto", "-i", str(path), "-an", "-sn",
+    cmd = [media.ffmpeg_bin(), "-v", "error", *media.hwaccel_args(), "-i", str(path), "-an", "-sn",
            "-filter_complex", _filter_for_layout(layout, 1.0 / HOP, bool(info.get("hdr"))),
            "-map", "[out]", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    err = media.Drain(proc.stderr)   # avisos do FFmpeg não podem encher o pipe e travar tudo
     frame_bytes = W * H * 3
     prev_gray = None
     prev_hist = None
@@ -391,7 +392,8 @@ def analyze(path: str | Path, info: dict, profiles: list[Profile],
         proc.kill()
         proc.wait()
     if i == 0:
-        raise media.MediaError("Não foi possível decodificar o vídeo para análise.")
+        raise media.MediaError("Não foi possível decodificar o vídeo para análise. "
+                               + err.text()[-400:].strip())
     if i < n:
         for arr in [motion, scene, luma, sat, sharp, edge_g, black_pt, white_pt,
                     *rdiff.values(), *redge.values(), *rred.values()]:

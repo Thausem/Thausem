@@ -85,19 +85,38 @@ docker compose up -d --build
 Abra `https://SEU_DOMINIO`. O Caddy pega o certificado sozinho. Detalhes,
 GPU NVIDIA, nginx e backup em [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
-### No próprio PC
+### No próprio PC (o jeito mais simples)
 
-Requisitos: **Python 3.10+** e **FFmpeg 6+** (`ffmpeg` e `ffprobe` no PATH).
+1. Baixe o ZIP do editor no GitHub (**Code → Download ZIP**) e extraia.
+2. Clique duas vezes no arquivo de início:
+   - **Windows:** `Iniciar-Thausem.bat`
+   - **macOS:** `Iniciar-Thausem.command` (se o Mac bloquear, clique com o
+     botão direito → **Abrir**)
+   - **Linux:** `bash iniciar.sh`
+3. O editor abre sozinho no navegador, em `http://127.0.0.1:8765`. Deixe a
+   janela preta aberta enquanto usa o editor; fechar a janela fecha o editor.
+
+Na primeira vez ele prepara tudo sozinho, o que leva alguns minutos:
+- **Python:** no Windows, instala se faltar. Nesse caso, feche a janela e
+  clique de novo no arquivo de início.
+- **Bibliotecas:** instala o que o editor usa.
+- **FFmpeg:** no Windows, baixa sozinho para a pasta `tools/`. No Mac, instala
+  pelo Homebrew.
+
+Nas próximas vezes, o editor abre em segundos.
+
+Se algo der errado, o erro aparece na janela e fica guardado em
+`workspace/thausem.log`.
+
+Pelo terminal, o mesmo é:
 
 ```bash
-# FFmpeg: Windows -> winget install Gyan.FFmpeg | macOS -> brew install ffmpeg | Linux -> apt install ffmpeg
 pip install -r requirements.txt
 pip install -r requirements-captions.txt   # opcional: legendas automáticas
 python run.py
 ```
 
-O navegador abre em `http://127.0.0.1:8765`. Os projetos ficam em
-`./workspace` (mude com `THAUSEM_WORKSPACE`).
+Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
 
 ## Uso
 
@@ -162,6 +181,8 @@ Tudo por variáveis de ambiente (veja [`.env.example`](.env.example)):
 | `THAUSEM_ALWAYS_PROXY` | `1` | sempre gera o vídeo leve da prévia (recomendado na web) |
 | `THAUSEM_ALLOW_LOCAL_PATHS` | `0` | `1` permite abrir arquivo pelo caminho no servidor (**só uso local**) |
 | `THAUSEM_HOST` / `THAUSEM_PORT` | `127.0.0.1` / `8765` | onde o `run.py` escuta |
+| `THAUSEM_HWACCEL` | vazio | decodificação por placa de vídeo na análise (`auto`, `cuda`, `d3d11va`...); vazio = CPU, o mais seguro |
+| `THAUSEM_FFMPEG` / `THAUSEM_FFPROBE` | PATH | caminho de um FFmpeg específico |
 
 ## Estrutura
 
@@ -195,7 +216,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Os 69 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
+Os 70 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
 verificam:
 - **detecção:** cada abate é detectado, com 2K/3K e no máximo 5 por round;
 - **duração:** bate com o pedido (±0,15 s) em todos os modos, inclusive perto
@@ -204,6 +225,7 @@ verificam:
 - **tela cinza do LoL:** fica de fora;
 - **render:** sai com o tamanho, a duração, BT.709, -14 LUFS e ≤ -1 dBTP
   certos;
+- **gravação corrompida:** não trava a análise;
 - **API:** login, envio com retomada, edição, exportação e download.
 
 O GitHub Actions roda os testes e monta a imagem Docker a cada push.

@@ -11,10 +11,19 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
 import threading
 import webbrowser
+
+
+def _already_running(url: str) -> bool:
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url + "/api/health", timeout=1.5) as r:
+            return bool(json.loads(r.read().decode()).get("ok"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def main() -> None:
@@ -25,8 +34,19 @@ def main() -> None:
     ap.add_argument("--no-browser", action="store_true", help="não abre o navegador")
     args = ap.parse_args()
 
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        sys.exit("FFmpeg não encontrado. Instale o FFmpeg (6.0 ou mais novo) e deixe ffmpeg/ffprobe no PATH.")
+    from thausem import ffmpeg_setup
+
+    if not ffmpeg_setup.ensure():
+        sys.exit("FFmpeg não encontrado. Instale o FFmpeg (6.0 ou mais novo):\n"
+                 "  macOS: brew install ffmpeg\n  Linux: sudo apt install ffmpeg\n"
+                 "  Windows: winget install Gyan.FFmpeg")
+
+    url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.port}"
+    if _already_running(url):
+        print(f"O Thausem Editor já está aberto em {url}", flush=True)
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
 
     public = args.host not in ("127.0.0.1", "localhost", "::1")
     if public and not os.environ.get("THAUSEM_PASSWORD"):
@@ -34,12 +54,13 @@ def main() -> None:
 
     import uvicorn
 
-    url = f"http://{'127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host}:{args.port}"
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     where = (f"escutando em {args.host}:{args.port} (acesse pelo endereço/domínio do servidor)"
              if public else f"rodando em {url}")
     print(f"Thausem Editor {where}", flush=True)
+    if not public:
+        print("Deixe esta janela aberta enquanto usa o editor (fechar a janela fecha o editor).", flush=True)
     uvicorn.run("thausem.server:app", host=args.host, port=args.port,
                 log_level=os.environ.get("THAUSEM_LOG_LEVEL", "warning"),
                 timeout_keep_alive=30)

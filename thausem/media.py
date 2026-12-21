@@ -8,7 +8,9 @@ import math
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
+from typing import Callable
 from typing import Iterator
 
 import numpy as np
@@ -31,11 +33,59 @@ def ffprobe_bin() -> str:
     return os.environ.get("THAUSEM_FFPROBE") or shutil.which("ffprobe") or "ffprobe"
 
 
-def run(cmd: list[str], what: str = "FFmpeg") -> subprocess.CompletedProcess:
-    proc = subprocess.run(cmd, capture_output=True)
-    if proc.returncode != 0:
-        raise MediaError(f"{what} falhou: {proc.stderr.decode(errors='ignore')[-800:]}")
-    return proc
+def hwaccel_args() -> list[str]:
+    """Decodificação por hardware só quando pedida (THAUSEM_HWACCEL=auto/cuda/d3d11va...).
+
+    Com alguns drivers (principalmente no Windows) o `-hwaccel auto` trava ou
+    enche o log de erros; a decodificação na CPU é sempre segura."""
+    v = (os.environ.get("THAUSEM_HWACCEL") or "").strip().lower()
+    return ["-hwaccel", v] if v and v not in ("0", "off", "no", "none") else []
+
+
+class Drain:
+    """Lê o stderr de um processo numa thread, guardando só o fim.
+
+    Sem isso, um vídeo que gera muitos avisos enche o buffer do pipe (no
+    Windows são poucos KB), o FFmpeg para de escrever o vídeo e quem está
+    lendo o stdout espera para sempre."""
+
+    def __init__(self, stream, keep: int = 200):
+        self.lines: list[str] = []
+        self.keep = keep
+        self._t = threading.Thread(target=self._run, args=(stream,), daemon=True)
+        self._t.start()
+
+    def _run(self, stream) -> None:
+        for raw in iter(stream.readline, b""):
+            self.lines.append(raw.decode("utf-8", errors="ignore") if isinstance(raw, bytes) else raw)
+            if len(self.lines) > self.keep * 2:
+                del self.lines[: self.keep]
+
+    def text(self, timeout: float = 2.0) -> str:
+        self._t.join(timeout)
+        return "".join(self.lines[-self.keep:])
+
+
+def run(cmd: list[str], what: str = "FFmpeg", total: float | None = None,
+        progress: Callable[[float], None] | None = None) -> None:
+    """Roda o FFmpeg; com `total` e `progress`, informa o andamento (0..1)."""
+    if progress is None or not total:
+        proc = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL)
+        if proc.returncode != 0:
+            raise MediaError(f"{what} falhou: {proc.stderr.decode(errors='ignore')[-800:]}")
+        return
+    cmd = cmd[:1] + ["-nostdin", "-progress", "pipe:1", "-nostats"] + cmd[1:]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    err = Drain(proc.stderr)
+    assert proc.stdout is not None
+    for raw in iter(proc.stdout.readline, b""):
+        if raw.startswith(b"out_time_us="):
+            try:
+                progress(min(1.0, max(0.0, int(raw.split(b"=", 1)[1]) / 1e6 / total)))
+            except ValueError:
+                pass
+    if proc.wait() != 0:
+        raise MediaError(f"{what} falhou: {err.text()[-800:]}")
 
 
 # ---------------------------------------------------------------------------
@@ -94,7 +144,8 @@ def _track_title(tags: dict, i: int) -> str:
 def probe(path: str | Path) -> dict:
     """Informações do arquivo: vídeo, faixas de áudio e cor."""
     cmd = [ffprobe_bin(), "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore",
+                          stdin=subprocess.DEVNULL)
     if proc.returncode != 0:
         raise MediaError(f"Não foi possível ler o arquivo: {proc.stderr.strip()[:300]}")
     data = json.loads(proc.stdout or "{}")
@@ -195,7 +246,7 @@ def read_audio(path: str | Path, sample_rate: int = 16000, track: int = 0, chann
         cmd += ["-t", f"{max(0.01, duration):.3f}"]
     cmd += ["-i", str(path), "-map", f"0:a:{track}", "-vn", "-ac", str(channels),
             "-ar", str(sample_rate), "-f", "f32le", "pipe:1"]
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL)
     if proc.returncode != 0:
         raise MediaError(f"Falha ao ler áudio: {proc.stderr.decode(errors='ignore')[-400:]}")
     data = np.frombuffer(proc.stdout, dtype=np.float32)
@@ -216,10 +267,10 @@ def iter_frames(path: str | Path, fps: float, width: int, height: int,
     vf = f"fps={fps},scale={width}:{height}:flags=area"
     if hdr:
         vf = f"fps={fps}," + tonemap_filter() + f",scale={width}:{height}:flags=area"
-    cmd = [ffmpeg_bin(), "-v", "error", "-hwaccel", "auto", "-i", str(path), "-map", "0:v:0",
+    cmd = [ffmpeg_bin(), "-v", "error", *hwaccel_args(), "-i", str(path), "-map", "0:v:0",
            "-an", "-sn", "-vf", vf, "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
     frame_bytes = width * height * 3
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     try:
         assert proc.stdout is not None
         while True:
@@ -248,13 +299,14 @@ def needs_proxy(info: dict) -> bool:
     return info.get("hdr") or not (info.get("vcodec") in ok_codecs and ok_container and ok_pix and ok_audio)
 
 
-def make_proxy(src: str | Path, dst: str | Path, info: dict, height: int = 540) -> None:
+def make_proxy(src: str | Path, dst: str | Path, info: dict, height: int = 540,
+               progress: Callable[[float], None] | None = None) -> None:
     """Cópia leve para pré-visualização (keyframes frequentes = busca rápida)."""
-    fps_str, fps = output_rate(info.get("fps", 30), 60)
+    fps_str, fps = output_rate(info.get("fps", 30), 30)
     vf = f"fps={fps_str},scale=-2:'min({height},ih)':flags=bicubic"
     if info.get("hdr"):
         vf = tonemap_filter() + "," + vf
-    cmd = [ffmpeg_bin(), "-y", "-v", "error", "-hwaccel", "auto", "-i", str(src), "-map", "0:v:0"]
+    cmd = [ffmpeg_bin(), "-y", "-v", "error", *hwaccel_args(), "-i", str(src), "-map", "0:v:0"]
     tracks = info.get("audio_tracks") or []
     if info.get("has_audio") and len(tracks) > 1:
         # Várias faixas (jogo + microfone): a prévia toca todas juntas; as
@@ -268,10 +320,10 @@ def make_proxy(src: str | Path, dst: str | Path, info: dict, height: int = 540) 
         cmd += ["-filter_complex", ";".join(parts), "-map", "[paout]"]
     elif info.get("has_audio"):
         cmd += ["-map", "0:a:0"]
-    cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "27",
+    cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "27",
             "-pix_fmt", "yuv420p", "-g", str(max(1, int(round(fps / 2)))),
             "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", str(dst)]
-    run(cmd, "Proxy")
+    run(cmd, "Proxy", float(info.get("duration") or 0), progress)
 
 
 def filmstrip_interval(duration: float, max_thumbs: int = 300) -> float:
@@ -286,8 +338,8 @@ def make_filmstrip(src: str | Path, dst: str | Path, info: dict, interval: float
     vf = f"fps=1/{interval},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},tile={cols}x{rows}"
     if info.get("hdr"):
         vf = tonemap_filter() + "," + vf
-    cmd = [ffmpeg_bin(), "-y", "-v", "error", "-hwaccel", "auto", "-i", str(src), "-map", "0:v:0",
-           "-an", "-vf", vf, "-frames:v", "1", "-q:v", "5", str(dst)]
+    cmd = [ffmpeg_bin(), "-y", "-v", "error", "-skip_frame", "nokey", *hwaccel_args(), "-i", str(src),
+           "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", "1", "-q:v", "5", str(dst)]
     run(cmd, "Miniaturas")
     return {"interval": interval, "w": w, "h": h, "cols": cols, "count": n}
 

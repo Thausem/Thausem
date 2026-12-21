@@ -9,3 +9,4 @@ workspace/
 .venv/
 .env
 *.part
+tools/

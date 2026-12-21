@@ -190,3 +190,29 @@ def test_channel_check_finds_one_sided_mic():
     assert analysis.channel_check(st)["mono_fix"] == "left"
     st2 = np.stack([st[:, 0], st[:, 0] * 0.9], axis=1)
     assert analysis.channel_check(st2)["mono_fix"] is None
+
+
+def test_damaged_recording_does_not_hang(tmp_path, cs2_sample):
+    """Gravação com trechos corrompidos: o FFmpeg escreve muitos erros no stderr.
+    Antes, o pipe enchia e a análise ficava esperando para sempre."""
+    import random
+    import subprocess
+    import threading
+    ts = tmp_path / "ok.ts"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(cs2_sample), "-t", "40", "-c", "copy", str(ts)],
+                   check=True)
+    data = bytearray(ts.read_bytes())
+    rnd = random.Random(1)
+    for pos in range(100_000, len(data) - 1000, 1_500):
+        for k in range(6):
+            data[pos + 4 + k] = rnd.randrange(256)
+    bad = tmp_path / "bad.ts"
+    bad.write_bytes(bytes(data))
+    info = media.probe(bad)
+    out: list = []
+    th = threading.Thread(target=lambda: out.append(analysis.analyze(bad, info, list(PROFILES.values()))),
+                          daemon=True)
+    th.start()
+    th.join(90)
+    assert not th.is_alive(), "a análise travou"
+    assert out and out[0].duration > 30

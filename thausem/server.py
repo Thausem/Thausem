@@ -242,7 +242,7 @@ def run_job(pool: ThreadPoolExecutor, job: dict, fn: Callable[[dict, threading.E
         except render.RenderCancelled:
             job.update(status="cancelled", message="Cancelado")
         except Exception as exc:  # noqa: BLE001
-            traceback.print_exc()
+            log_exc("tarefa")
             job.update(status="error", error=str(exc)[-1200:], message="Erro")
     pool.submit(wrapper)
 
@@ -261,6 +261,16 @@ def _prune_jobs() -> None:
 # ---------------------------------------------------------------------------
 # Análise
 # ---------------------------------------------------------------------------
+
+def log_exc(what: str) -> None:
+    """Erro no terminal e em workspace/thausem.log (para mandar quando algo falhar)."""
+    txt = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Erro em {what}:\n{traceback.format_exc()}\n"
+    with contextlib.suppress(Exception):   # console sem UTF-8 não pode derrubar o tratamento do erro
+        print(txt, flush=True)
+    with contextlib.suppress(OSError):
+        with open(S.workspace / "thausem.log", "a", encoding="utf-8") as f:
+            f.write(txt)
+
 
 def _set_progress(pid: str, frac: float, msg: str) -> None:
     PROGRESS[pid] = {"progress": round(max(0.0, min(1.0, frac)), 3), "message": msg}
@@ -297,27 +307,43 @@ def _analyze(pid: str) -> None:
         p = update(pid, source=info, status="analyzing")
         mediainfo: dict = {"proxy": False, "waves": []}
 
-        proxy_err: list[str] = []
+        # Vídeo leve para a prévia, em paralelo com a análise. Se o navegador já
+        # toca o original, o editor abre sem esperar e a prévia leve entra depois.
+        must_wait = media.needs_proxy(info)
+        want_proxy = S.always_proxy or must_wait
+        proxy = {"frac": 0.0, "err": None, "done": False}
 
         def make_proxy() -> None:
+            tmp = d / "proxy.mp4.tmp.mp4"
             try:
-                if S.always_proxy or media.needs_proxy(info):
-                    media.make_proxy(src, d / "proxy.mp4.tmp.mp4", info, S.proxy_height)
-                    (d / "proxy.mp4.tmp.mp4").replace(d / "proxy.mp4")
-                    mediainfo["proxy"] = True
+                media.make_proxy(src, tmp, info, S.proxy_height,
+                                 progress=lambda f: proxy.__setitem__("frac", f))
+                tmp.replace(d / "proxy.mp4")
+                proxy["done"] = True
+                with contextlib.suppress(Exception):
+                    mutate(pid, lambda q: q.setdefault("media", {}).__setitem__("proxy", True))
             except Exception as exc:  # noqa: BLE001
-                proxy_err.append(str(exc))
+                proxy["err"] = str(exc)
+                log_exc(f"prévia leve do projeto {pid}")
+                tmp.unlink(missing_ok=True)
 
-        th = threading.Thread(target=make_proxy, daemon=True)
-        th.start()
-        try:
-            iv = media.filmstrip_interval(info["duration"])
-            mediainfo["filmstrip"] = media.make_filmstrip(src, d / "filmstrip.jpg", info, iv)
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
+        th = threading.Thread(target=make_proxy, daemon=True, name=f"proxy-{pid}")
+        if want_proxy:
+            th.start()
+
+        def make_film() -> None:
+            try:
+                iv = media.filmstrip_interval(info["duration"])
+                mediainfo["filmstrip"] = media.make_filmstrip(src, d / "filmstrip.jpg", info, iv)
+            except Exception:  # noqa: BLE001
+                log_exc(f"miniaturas do projeto {pid}")
+
+        th_film = threading.Thread(target=make_film, daemon=True, name=f"film-{pid}")
+        th_film.start()
 
         def prog(f: float, msg: str) -> None:
-            _set_progress(pid, 0.05 + 0.80 * f, msg)
+            extra = f" · prévia {int(proxy['frac'] * 100)}%" if want_proxy and not proxy["done"] else ""
+            _set_progress(pid, 0.05 + 0.80 * f, msg + extra)
 
         a = analysis.analyze(src, info, list(PROFILES.values()), prog, wave_path=d / "wave_0.bin")
         if info.get("has_audio"):
@@ -339,13 +365,20 @@ def _analyze(pid: str) -> None:
                                   opts.get("format"), int(opts.get("shorts_count", 3)),
                                   markers=p.get("markers") or [], tiktok60=bool(opts.get("tiktok60")),
                                   info=info)
-        _set_progress(pid, 0.95, "Gerando a prévia")
-        th.join()
-        if proxy_err:
-            mediainfo["proxy_error"] = proxy_err[0][-300:]
+        _set_progress(pid, 0.93, "Gerando as miniaturas")
+        th_film.join()
+        if want_proxy and must_wait:
+            while th.is_alive():
+                _set_progress(pid, 0.94 + 0.059 * proxy["frac"],
+                              f"Gerando a prévia leve ({int(proxy['frac'] * 100)}%)")
+                th.join(1.0)
+            if proxy["err"]:
+                raise media.MediaError("Este vídeo não toca no navegador e a conversão para a prévia "
+                                       f"falhou: {proxy['err'][-300:]}")
 
         def fin(q: dict) -> None:
             _apply_edit(q, edit, keep_user=False)
+            mediainfo["proxy"] = proxy["done"] or (d / "proxy.mp4").exists()
             q["media"] = mediainfo
             q.setdefault("export", {})
             q.update(status="ready", message="Pré-edição pronta", error=None)
@@ -353,7 +386,7 @@ def _analyze(pid: str) -> None:
     except HTTPException:
         pass
     except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
+        log_exc(f"análise do projeto {pid}")
         try:
             update(pid, status="error", error=str(exc)[-600:], message="Erro na análise")
         except Exception:  # noqa: BLE001
@@ -1300,7 +1333,7 @@ def _cleanup_loop() -> None:
                     if f.exists() and d.name not in busy and now - f.stat().st_mtime > S.project_ttl_days * 86400:
                         shutil.rmtree(d, ignore_errors=True)
         except Exception:  # noqa: BLE001
-            traceback.print_exc()
+            log_exc("tarefa")
         time.sleep(3600)
 
 

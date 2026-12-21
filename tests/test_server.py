@@ -103,7 +103,13 @@ def test_full_flow(client, cs2_sample):
     assert p["status"] == "ready", p.get("error")
     assert p["mode"] == "cs2" and p["format"] == "fragmovie" and len(p["kills"]) >= 5
     assert abs(sum((c["end"] - c["start"]) for c in p["timeline"]) - 20) < 8
-    assert p["shorts"] and p["media"]["proxy"]
+    assert p["shorts"]
+    # o original toca no navegador: o editor abre já, e a prévia leve chega depois
+    for _ in range(120):
+        if client.get(f"/api/projects/{pid}").json()["media"].get("proxy"):
+            break
+        time.sleep(0.5)
+    assert client.get(f"/api/projects/{pid}").json()["media"]["proxy"]
     assert client.post(f"/api/projects/{pid}/reanalyze").status_code == 409
 
     # mídia para a interface

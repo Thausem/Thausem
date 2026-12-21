@@ -500,6 +500,8 @@ function showBusy(msg, frac, hint) {
 function hideBusy() { $("#busy").classList.add("hidden"); }
 
 async function waitAnalysis(id) {
+  const t0 = Date.now();
+  let lastP = -1, lastChange = Date.now();
   for (;;) {
     if (!S.project || S.project.id !== id) return;
     let p;
@@ -513,8 +515,17 @@ async function waitAnalysis(id) {
       return;
     }
     const pct = Math.round((p.progress || 0) * 100);
-    showBusy(`${p.message || "Analisando"}… ${pct}%`, p.progress,
-      "O editor está lendo imagem e áudio para achar os melhores momentos.<br>Pode fechar esta página: a análise continua no servidor.");
+    if ((p.progress || 0) !== lastP) { lastP = p.progress || 0; lastChange = Date.now(); }
+    const el = Math.round((Date.now() - t0) / 1000);
+    const elTxt = el >= 60 ? `${Math.floor(el / 60)} min ${el % 60} s` : `${el} s`;
+    const stuck = Date.now() - lastChange > 180000;
+    const queued = p.status === "queued";
+    showBusy(`${p.message || (queued ? "Na fila" : "Analisando")}… ${pct}%`, p.progress,
+      `Tempo: ${elTxt}. Vídeos longos levam alguns minutos (uma partida de 30 min, uns 3 a 10 min).<br>` +
+      "Pode fechar esta página: a análise continua no servidor." +
+      (stuck ? `<br><br><span class="bad">A barra não anda há mais de 3 minutos.</span> Veja se apareceu algum erro ` +
+        `na janela do editor (terminal) ou no arquivo <code>workspace/thausem.log</code>.<br>` +
+        `<button class="btn" data-busy="home">Voltar ao início</button>` : ""));
     await sleep(1200);
   }
 }
