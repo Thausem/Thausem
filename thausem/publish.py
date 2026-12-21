@@ -177,6 +177,8 @@ def thumbnail_candidates(project: dict, analysis, count: int = 6) -> list[float]
     quality = np.clip(sharp, 0, 1.5) * np.clip(sat, 0.2, 1.5) * luma_ok
     groups: dict[str, list[dict]] = {}
     for c in clips:
+        if c.get("media"):          # mídia importada: não é um quadro da gravação
+            continue
         groups.setdefault(c.get("group") or c["id"], []).append(c)
     ranked = sorted(groups.values(), key=lambda cs: -max(c.get("score", 0) for c in cs))
     out: list[float] = []
@@ -199,7 +201,7 @@ def thumbnail_candidates(project: dict, analysis, count: int = 6) -> list[float]
 
 def thumb_text(project: dict, t: float) -> str:
     clips = [c for c in project.get("timeline", []) if c.get("enabled", True)]
-    near = [c for c in clips if c["start"] - 2 <= t <= c["end"] + 2]
+    near = [c for c in clips if c["start"] - 2 <= t <= c["end"] + 2 and not c.get("media")]
     label = (max(near, key=lambda c: c.get("score", 0)).get("label") if near else "") or ""
     label = label.replace("Marcado: ", "")
     mode = project.get("mode")
@@ -220,6 +222,8 @@ def render_thumbnail(project: dict, source: str | Path, t: float, text: str, out
     W, H = (1080, 1920) if vertical else (1280, 720)
     g = render.Graph()
     v = g.one("0:v", ["trim=end_frame=1", *render.input_color_filters(info)], "in")
+    masks = [m for m in project.get("masks") or [] if m.get("enabled", True) and m.get("w") and m.get("h")]
+    v = render.mask_graph(g, v, masks, info["width"], info["height"], t, t + 0.001)      # nick ou chat escondido
     if vertical:
         geo = {"layout": "crop", "cx": 0.5, "cz": 1.0}
         lay = render.layout_vertical(g, v, W, H, {"layout": "crop"}, info["width"], info["height"], geo)

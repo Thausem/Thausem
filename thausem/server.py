@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__, ai, analysis, autoedit, beats, captions, media, overlay, publish, render, sfx
-from . import brief, command_parser, commands
+from . import brief, command_parser, commands, library, transitions, versions
 from .config import load_settings
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, SHORT_PLATFORMS, get_profile, public_profiles
 from .retime import FREEZE_SPAN
@@ -64,6 +64,7 @@ CANCEL: dict[str, threading.Event] = {}
 PROGRESS: dict[str, dict] = {}
 _upload_locks: dict[str, asyncio.Lock] = {}
 _login_attempts: dict[str, list[float]] = {}
+ai.configure(S.workspace / "claude.json")
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +221,10 @@ def lut_path(pid: str, p: dict) -> Path | None:
 def logo_path(pid: str, p: dict) -> Path | None:
     f = S.projects_dir / pid / "logo" / "logo.png"
     return f if f.exists() and (p.get("logo") or {}).get("file") else None
+
+
+def media_dir(pid: str) -> Path:
+    return S.projects_dir / pid / "library"
 
 
 def new_id() -> str:
@@ -383,8 +388,16 @@ def _analyze(pid: str) -> None:
                 brief_jobs[:] = _apply_brief_ops(pid, q, b, a)
             except Exception:  # noqa: BLE001 - o pedido nunca impede o projeto de abrir
                 log_exc(f"pedido inicial do projeto {pid}")
-            q.update(status="ready", message="Pré-edição pronta", error=None)
+            if not (b and b["unknown"] and ai.available()):
+                q.update(status="ready", message="Pré-edição pronta", error=None)
         q = mutate(pid, fin)
+        if q.get("status") != "ready":
+            _set_progress(pid, 0.99, "O Claude está lendo o seu pedido")
+            try:
+                _brief_with_claude(pid, b)
+            except Exception:  # noqa: BLE001
+                log_exc(f"pedido inicial do projeto {pid}")
+            q = update(pid, status="ready", message="Pré-edição pronta", error=None)
         for j in brief_jobs:
             _queue_render(pid, j["targets"])
         auto = _cap_auto(q)
@@ -447,7 +460,13 @@ def api_profiles() -> dict:
     return {"modes": public_profiles(), "platforms": PLATFORMS, "short_platforms": list(SHORT_PLATFORMS),
             "export_defaults": render.DEFAULT_EXPORT, "neutral_color": NEUTRAL_COLOR,
             "sfx": {k: {"label": v[0], "lead": sfx.LEAD.get(k, 0.0)} for k, v in sfx.SOUNDS.items()},
-            "transition_defaults": render.TRANSITION_DEFAULT}
+            "transition_defaults": render.TRANSITION_DEFAULT,
+            "transitions": [{"id": k, "label": t.label, "group": t.group, "dur": t.dur, "hint": t.hint}
+                            for k, t in transitions.TRANSITIONS.items()],
+            "transition_groups": transitions.GROUPS,
+            "join_styles": [{"id": k, "label": j.label, "hint": j.hint, "audio": j.audio}
+                            for k, j in transitions.JOIN_STYLES.items()],
+            "join_default": transitions.JOIN_DEFAULT}
 
 
 # ---------------------------------------------------------------------------
@@ -525,6 +544,30 @@ def _apply_brief_ops(pid: str, q: dict, b: dict | None, a: Any) -> list[dict]:
     return [j for j in out.jobs if j.get("kind") == "render"]
 
 
+def _brief_with_claude(pid: str, b: dict | None) -> None:
+    """As partes do pedido inicial que o entendedor local não entendeu vão para o Claude, se ele estiver conectado."""
+    if not b or not b["unknown"] or ai.mode() == "local" or not ai.available():
+        return
+    p = load(pid)
+    ctx = commands.Ctx(target="main", analysis=lambda: load_analysis(pid))
+    try:
+        reply, ops, _sug = ai.interpret(
+            b["text"], p, ctx, {"understood": b["understood"], "not_understood": b["unknown"]},
+            note="Este é o pedido inicial. A pré-edição já foi feita e o que está em local_parser.understood já foi "
+                 "aplicado. Devolva operações só para a parte não entendida.")
+    except ai.AIUnavailable:
+        return
+
+    def fn(q: dict) -> None:
+        out = commands.apply_ops(q, [o for o in ops if o["op"] not in ("undo", "redo", "mode", "export")], ctx)
+        r = q.get("brief_result") or {"text": b["text"], "understood": b["understood"], "notes": b["notes"], "done": [],
+                                      "failed": []}
+        q["brief_result"] = {**r, "unknown": [] if out.done else b["unknown"], "claude": reply,
+                             "suggestions": [] if out.done else r.get("suggestions", []),
+                             "done": [*r.get("done", []), *out.done], "failed": [*r.get("failed", []), *out.failed]}
+    mutate(pid, fn)
+
+
 @app.post("/api/brief")
 def preview_brief(body: dict = Body(...)) -> dict:
     """O que o editor entendeu do pedido (para mostrar enquanto a pessoa escreve)."""
@@ -542,7 +585,7 @@ def _create_project(name: str, opts: dict, source: dict) -> dict:
     p = {"id": pid, "name": (name or "Projeto")[:120], "created": time.time(), "status": "queued",
          "message": "Na fila", "options": opts, "mode": opts["mode"], "source": source, "markers": [],
          "export": {}, "outputs": [], "thumbnails": [], "music": None, "lut": None, "subtitles": [],
-         "texts": [], "sfx_marks": [], "logo": None,
+         "texts": [], "sfx_marks": [], "logo": None, "library": [], "overlays": [], "masks": [],
          "captions_auto": {"enabled": bool(opts.get("captions_auto")), "language": opts.get("captions_language", "pt")}}
     (d / "project.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     return p
@@ -605,6 +648,30 @@ def _num(v: Any, lo: float, hi: float, default: float) -> float:
     return max(lo, min(hi, x))
 
 
+def _library_of(p: dict) -> dict[str, dict]:
+    return {m["id"]: m for m in p.get("library") or []}
+
+
+def _clean_clips(items: Any, duration: float, lib: dict[str, dict]) -> list[dict]:
+    out = []
+    for c in (items or [])[:2000]:
+        if not isinstance(c, dict):
+            continue
+        mid = c.get("media")
+        if mid:
+            m = lib.get(mid)
+            if m is None or m.get("kind") not in ("video", "image"):
+                continue                       # a mídia foi apagada da biblioteca
+            cl = _clean_clip(c, render.IMAGE_MAX if m["kind"] == "image" else float(m.get("duration") or 0))
+            cl["media"] = mid
+            if m["kind"] == "image":
+                cl.update(speed=1.0, ramp=0.0)
+        else:
+            cl = _clean_clip(c, duration)
+        out.append(cl)
+    return out
+
+
 def _clean_clip(c: dict, duration: float) -> dict:
     s = _num(c.get("start"), 0, duration, 0)
     e = _num(c.get("end"), 0, duration, s)
@@ -628,6 +695,15 @@ def _clean_clip(c: dict, duration: float) -> dict:
         out["transition"] = c["transition"]
         out["transition_dur"] = round(_num(c.get("transition_dur"), 0.05, 2,
                                            render.TRANSITION_DEFAULT[c["transition"]]), 3)
+        if c.get("tr_auto"):
+            out["tr_auto"] = True
+    for k, lo, hi, dflt in (("bright", -0.5, 0.5, 0.0), ("contrast", 0.4, 2.0, 1.0), ("sat", 0.0, 3.0, 1.0),
+                            ("fade_in", 0.0, 10.0, 0.0), ("fade_out", 0.0, 10.0, 0.0)):
+        v = round(_num(c.get(k, dflt), lo, hi, dflt), 3)
+        if v != dflt:
+            out[k] = v
+    if c.get("flip") in render.FLIPS:
+        out["flip"] = c["flip"]
     for k in ("zoom_x", "zoom_y"):
         v = round(_num(c.get(k, 0.5), 0, 1, 0.5), 4)
         if v != 0.5:
@@ -659,14 +735,65 @@ def _clean_texts(items: Any, max_t: float) -> list[dict]:
     return out
 
 
-def _clean_sfx_marks(items: Any, max_t: float) -> list[dict]:
+def _clean_sfx_marks(items: Any, max_t: float, lib: dict[str, dict]) -> list[dict]:
+    """Efeitos prontos (`name`) e sons da biblioteca ou narração (`media`)."""
     out = []
     for m in (items or [])[:500]:
-        if isinstance(m, dict) and m.get("name") in sfx.SOUNDS:
-            out.append({"id": str(m.get("id") or new_id())[:16], "name": m["name"],
-                        "t": round(_num(m.get("t"), 0, max_t, 0), 3),
-                        "volume": round(_num(m.get("volume", 1), 0, 2, 1), 3)})
+        if not isinstance(m, dict):
+            continue
+        own = (lib.get(m.get("media")) or {}).get("has_audio")
+        if not own and m.get("name") not in sfx.SOUNDS:
+            continue
+        mark = {"id": str(m.get("id") or new_id())[:16], "t": round(_num(m.get("t"), 0, max_t, 0), 3),
+                "volume": round(_num(m.get("volume", 1), 0, 2, 1), 3)}
+        if own:
+            mark["media"] = m["media"]
+            if m.get("voice"):
+                mark["voice"] = True
+        else:
+            mark["name"] = m["name"]
+        out.append(mark)
     return sorted(out, key=lambda m: m["t"])
+
+
+def _clean_overlays(items: Any, max_t: float, lib: dict[str, dict]) -> list[dict]:
+    out = []
+    for o in (items or [])[:60]:
+        if not isinstance(o, dict) or (lib.get(o.get("media")) or {}).get("kind") != "image":
+            continue
+        st = _num(o.get("start"), 0, max_t, 0)
+        en = max(st + 0.1, _num(o.get("end"), 0, max_t, st + 3))
+        out.append({"id": str(o.get("id") or new_id())[:16], "media": o["media"], "start": round(st, 3), "end": round(en, 3),
+                    "x": round(_num(o.get("x", 0.5), 0, 1, 0.5), 4), "y": round(_num(o.get("y", 0.5), 0, 1, 0.5), 4),
+                    "w": round(_num(o.get("w", 0.3), 0.03, 1.5, 0.3), 4),
+                    "opacity": round(_num(o.get("opacity", 1), 0.05, 1, 1), 3),
+                    "anim": o.get("anim") if o.get("anim") in render.OVERLAY_ANIMS else "fade"})
+    return out
+
+
+def _clean_masks(items: Any, duration: float) -> list[dict]:
+    """Áreas escondidas, em fração da imagem da gravação; `start`/`end` em segundos da gravação (ou o vídeo todo)."""
+    out = []
+    for m in (items or [])[:20]:
+        if not isinstance(m, dict):
+            continue
+        x, y = _num(m.get("x"), 0, 0.99, 0), _num(m.get("y"), 0, 0.99, 0)
+        mk = {"id": str(m.get("id") or new_id())[:16], "x": round(x, 4), "y": round(y, 4),
+              "w": round(min(1 - x, _num(m.get("w"), 0.01, 1, 0.2)), 4),
+              "h": round(min(1 - y, _num(m.get("h"), 0.01, 1, 0.1)), 4),
+              "kind": m.get("kind") if m.get("kind") in ("blur", "pixel", "black") else "blur",
+              "enabled": bool(m.get("enabled", True))}
+        if m.get("label") in commands.HIDE_AREAS:
+            mk["label"] = m["label"]
+        if m.get("start") is not None and m.get("end") is not None:
+            a, b = sorted((_num(m["start"], 0, duration, 0), _num(m["end"], 0, duration, duration)))
+            mk["start"], mk["end"] = round(a, 3), round(max(b, a + 0.1), 3)
+        out.append(mk)
+    return out
+
+
+def _clean_joins(j: dict, current: dict | None) -> dict:
+    return transitions.joins_of({"joins": {**(current or {}), **{k: j[k] for k in ("style", "audio", "user") if k in j}}})
 
 
 def _clean_logo(d: dict, current: dict | None) -> dict | None:
@@ -697,11 +824,11 @@ def _clean_captions(caps: Any) -> list[dict]:
     return out
 
 
-def _clean_short(s: dict, duration: float) -> dict:
+def _clean_short(s: dict, duration: float, lib: dict[str, dict]) -> dict:
     plat = s.get("platform") if s.get("platform") in PLATFORMS else "tiktok"
     out = {"id": str(s.get("id") or new_id())[:16], "platform": plat, "name": str(s.get("name", ""))[:80],
            "label": str(s.get("label", ""))[:80],
-           "clips": [_clean_clip(c, duration) for c in (s.get("clips") or [])[:200] if isinstance(c, dict)],
+           "clips": _clean_clips((s.get("clips") or [])[:200], duration, lib),
            "layout": s.get("layout") if s.get("layout") in ("crop", "blur", "split") else "crop",
            "crop_x": _num(s.get("crop_x", 0.5), 0, 1, 0.5), "crop_zoom": _num(s.get("crop_zoom", 1), 1, 3, 1),
            "split_ratio": _num(s.get("split_ratio", 0.38), 0.25, 0.5, 0.38),
@@ -711,7 +838,9 @@ def _clean_short(s: dict, duration: float) -> dict:
            "callouts": bool(s.get("callouts", False)), "hud": bool(s.get("hud", False)),
            "loudness": _num(s.get("loudness", -14), -24, -8, -14), "cover_t": _num(s.get("cover_t", 0), 0, duration, 0),
            "enabled": bool(s.get("enabled", True)),
-           "texts": _clean_texts(s.get("texts"), 4 * 3600), "sfx_marks": _clean_sfx_marks(s.get("sfx_marks"), 4 * 3600)}
+           "texts": _clean_texts(s.get("texts"), 4 * 3600),
+           "sfx_marks": _clean_sfx_marks(s.get("sfx_marks"), 4 * 3600, lib),
+           "overlays": _clean_overlays(s.get("overlays"), 4 * 3600, lib)}
     fc = s.get("facecam")
     if isinstance(fc, dict):
         out["facecam"] = {k: _num(fc.get(k, 0), 0, 1, 0) for k in ("x", "y", "w", "h")}
@@ -803,16 +932,17 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
         if p.get("status") != "ready":
             raise HTTPException(409, "O projeto ainda não está pronto.")
         dur = float(p["source"]["duration"])
+        lib = _library_of(p)
         if "name" in body:
             p["name"] = str(body["name"])[:120] or p["name"]
         if isinstance(body.get("derived"), dict):
             p.update(_clean_derived(body["derived"], p))
         auto = _cap_auto(p)
         if isinstance(body.get("timeline"), list):
-            p["timeline"] = [_clean_clip(c, dur) for c in body["timeline"][:2000] if isinstance(c, dict)]
+            p["timeline"] = _clean_clips(body["timeline"], dur, lib)
         if isinstance(body.get("shorts"), list):
             old = {sh.get("id"): sh for sh in p.get("shorts") or []}
-            p["shorts"] = [_clean_short(s, dur) for s in body["shorts"][:30] if isinstance(s, dict)]
+            p["shorts"] = [_clean_short(s, dur, lib) for s in body["shorts"][:30] if isinstance(s, dict)]
             for sh in p["shorts"]:
                 prev = old.get(sh["id"])
                 if prev is not None and prev.get("captions_sig") and not prev.get("captions_edited"):
@@ -843,7 +973,13 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
         if isinstance(body.get("texts"), list):
             p["texts"] = _clean_texts(body["texts"], 4 * 3600)
         if isinstance(body.get("sfx_marks"), list):
-            p["sfx_marks"] = _clean_sfx_marks(body["sfx_marks"], 4 * 3600)
+            p["sfx_marks"] = _clean_sfx_marks(body["sfx_marks"], 4 * 3600, lib)
+        if isinstance(body.get("overlays"), list):
+            p["overlays"] = _clean_overlays(body["overlays"], 4 * 3600, lib)
+        if isinstance(body.get("masks"), list):
+            p["masks"] = _clean_masks(body["masks"], dur)
+        if isinstance(body.get("joins"), dict):
+            p["joins"] = _clean_joins(body["joins"], p.get("joins"))
         if isinstance(body.get("logo"), dict):
             p["logo"] = _clean_logo(body["logo"], p.get("logo"))
         state["rebuilt"], state["todo"] = captions_sync(pid, p)
@@ -888,6 +1024,7 @@ def rerun_autoedit(pid: str, body: dict = Body(...)) -> dict:
     parts = body.get("parts") or ["all"]
 
     state: dict = {}
+    versions.save(pdir(pid), p, "Antes de refazer a pré-edição", auto=True)
 
     def fn(q: dict) -> None:
         if parts == ["shorts"]:
@@ -902,10 +1039,24 @@ def rerun_autoedit(pid: str, body: dict = Body(...)) -> dict:
             state["jobs"] = _apply_brief_ops(pid, q, b, a)
         state["rebuilt"], state["todo"] = captions_sync(pid, q)
     q = mutate(pid, fn)
+    if parts != ["shorts"]:
+        _brief_with_claude(pid, b)
+        state["todo"] = sorted(set(state.get("todo") or []) | set(_captions_todo(pid)))
+        q = load(pid)
     for j in state.get("jobs") or []:
         _queue_render(pid, j["targets"])
     _caption_reply(pid, q, state)
     return get_project(pid)
+
+
+def _captions_todo(pid: str) -> list[str]:
+    """Refaz as legendas depois de mudanças feitas fora do fluxo comum; devolve o que falta transcrever."""
+    state: dict = {}
+
+    def fn(q: dict) -> None:
+        _rebuilt, state["todo"] = captions_sync(pid, q)
+    mutate(pid, fn)
+    return state["todo"] or []
 
 
 # ---------------------------------------------------------------------------
@@ -931,15 +1082,15 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
     ctx = commands.Ctx(target=target, t=_num(body.get("t"), 0, 4 * 3600, 0),
                        sel=str(body["sel"])[:16] if body.get("sel") else None,
                        analysis=lambda: load_analysis(pid))
-    use_ai = body.get("ai", "auto")
     parsed = command_parser.parse(text, {"mode": p.get("mode", "free")})
     ops, engine, reply, note = parsed.ops, "local", "", ""
-    if not parsed.complete and use_ai != "off" and ai.available():
+    ai_suggestions: list[str] = []
+    if ai.wants(parsed, body.get("ai")):
         try:
-            reply, ai_ops = ai.interpret(text, p, ctx, {"understood": parsed.ops, "not_understood": parsed.unknown})
-            ops, engine = ai_ops, "ai"
+            reply, ops, ai_suggestions = ai.interpret(text, p, ctx, {"understood": parsed.ops, "not_understood": parsed.unknown})
+            engine = "claude"
         except ai.AIUnavailable as exc:
-            note = f"IA indisponível ({exc}); usei o entendedor local."
+            note = f"O Claude não respondeu ({exc}); usei o entendedor local."
     if parsed.fixes and engine == "local":
         note = "Entendi " + _join_pt([f"“{a}” como “{b}”" for a, b in parsed.fixes[:4]]) + "."
     state: dict = {}
@@ -947,8 +1098,12 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
     def fn(q: dict) -> None:
         out = commands.apply_ops(q, ops, ctx)
         state["out"] = out
-        state["rebuilt"], state["todo"] = captions_sync(pid, q)
-    q = mutate(pid, fn) if ops else p
+        if ops:
+            state["rebuilt"], state["todo"] = captions_sync(pid, q)
+        said = " ".join(x for x in (reply if engine == "claude" else "", *out.done, *out.failed) if x)
+        q["command_log"] = [*(q.get("command_log") or []),
+                            {"text": text, "reply": said[:500], "engine": engine, "at": time.time()}][-20:]
+    q = mutate(pid, fn)
     out: commands.Outcome = state.get("out") or commands.Outcome()
     jobs = []
     for j in out.jobs:
@@ -959,23 +1114,55 @@ def run_command(pid: str, body: dict = Body(...)) -> dict:
             job = start_captions_job(pid, j["targets"], _cap_lang(j.get("language")), force=True)
         elif j["kind"] == "render":
             job = _queue_render(pid, j["targets"])
+        elif j["kind"] == "version":
+            versions.save(pdir(pid), q, j["name"])
+            job = None
         else:
             job = None
         if job:
             jobs.append(job)
     extra = _caption_reply(pid, q, state)
     jobs += [j for j in extra.get("jobs", []) if all(j["id"] != k["id"] for k in jobs)]
-    unknown = [] if engine == "ai" else parsed.unknown
-    suggestions = command_parser.suggest(" ".join(unknown) or text) if unknown or not ops else []
+    unknown = [] if engine == "claude" else parsed.unknown
+    suggestions = ai_suggestions if engine == "claude" else \
+        command_parser.suggest(" ".join(unknown) or text) if unknown or not ops else []
     if not reply:
         reply = " ".join(out.done)
-    if not out.done and not out.failed and not out.client:
+    if engine == "local" and not out.done and not out.failed and not out.client:
         if unknown or not ops:
             hint = " ".join(parsed.hints) if parsed.hints else "Experimente: " + _join_pt([f"“{x}”" for x in suggestions]) + "."
             reply = reply or f"Não entendi “{_join_pt(unknown) or text}”. {hint}"
     return {"reply": reply, "done": out.done, "failed": out.failed, "unknown": unknown, "hints": parsed.hints,
             "suggestions": suggestions, "note": note, "engine": engine, "ops": ops, "client": out.client,
             "jobs": jobs, "changed": bool(ops) and bool(out.done), "project": get_project(pid) if ops else None}
+
+
+# ---------------------------------------------------------------------------
+# Claude: conexão e modo de uso
+# ---------------------------------------------------------------------------
+
+@app.get("/api/ai")
+def ai_status() -> dict:
+    return ai.status()
+
+
+@app.put("/api/ai")
+def ai_settings(body: dict = Body(...)) -> dict:
+    """{"mode": auto|always|local} e/ou {"key": "sk-ant-..."}. A chave é conferida e nunca volta para o navegador."""
+    try:
+        if body.get("key"):
+            ai.set_key(str(body["key"]))
+        if body.get("mode"):
+            ai.set_mode(str(body["mode"]))
+    except ai.KeyRejected as exc:
+        raise HTTPException(400, str(exc))
+    return ai.status()
+
+
+@app.delete("/api/ai/key")
+def ai_forget_key() -> dict:
+    ai.forget_key()
+    return ai.status()
 
 
 # ---------------------------------------------------------------------------
@@ -1140,7 +1327,8 @@ def still(pid: str, target: str = "main", t: float = 0.0, w: int = 960):
     with _still_sem:
         try:
             render.render_still(p, target, float(t), source_path(p), out, tmp, lut_path(pid, p),
-                                width=max(160, min(1920, int(w))), logo_path=logo_path(pid, p))
+                                width=max(160, min(1920, int(w))), logo_path=logo_path(pid, p),
+                                media_dir=media_dir(pid))
             data = out.read_bytes()
         except render.RenderError as exc:
             raise HTTPException(400, f"Não consegui gerar o quadro: {str(exc)[-300:]}")
@@ -1345,6 +1533,124 @@ def beatsync(pid: str, body: dict = Body(...)) -> dict:
         result["changed"] = beats.snap_to_beats(clips, m["beats"], off, tol, dur)
     mutate(pid, fn)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Biblioteca de mídia (intro, imagens, sons e narração)
+# ---------------------------------------------------------------------------
+
+@app.post("/api/projects/{pid}/library")
+async def upload_library(pid: str, file: UploadFile = File(...), voice: int = 0) -> dict:
+    """Imagem e som ficam prontos na hora ({"item"}); vídeo é preparado numa tarefa ({"job"})."""
+    d = pdir(pid)
+    p = load(pid)
+    name = Path(file.filename or "arquivo").name[:120]
+    kind = library.kind_of(name, bool(voice))
+    if kind is None:
+        raise HTTPException(400, "Use vídeo (MP4, MOV, MKV, WEBM), imagem (PNG, JPG, WEBP) ou som (MP3, WAV, M4A, OGG).")
+    if len(p.get("library") or []) >= library.MAX_ITEMS:
+        raise HTTPException(400, f"A biblioteca já tem {library.MAX_ITEMS} itens. Apague algum que não usa.")
+    mid = new_id()
+    ldir = media_dir(pid)
+    tmp = ldir / f"envio_{mid}{Path(name).suffix.lower() or '.webm'}"
+    limit = {"image": 40, "audio": 400, "video": 4096}[kind] * 1024 * 1024
+    await _save_upload(file, tmp, min(limit, int(S.max_upload_gb * 1024 ** 3)))
+    title = "Narração" if voice else Path(name).stem
+
+    def work() -> dict:
+        try:
+            item = library.ingest(tmp, ldir, mid, title, kind)
+        finally:
+            tmp.unlink(missing_ok=True)
+        if voice:
+            item["voice"] = True
+        if not (d / "project.json").exists():
+            raise library.LibraryError("O projeto foi apagado.")
+        mutate(pid, lambda q: q.setdefault("library", []).append(item))
+        return item
+    if kind == "video":
+        job = new_job(pid, "library", f"Preparando “{title[:40]}”")
+        run_job(_misc_pool, job, lambda _job, _cancel: {"item": work()})
+        return {"job": job}
+    try:
+        return {"item": await asyncio.to_thread(work)}
+    except (library.LibraryError, ValueError, subprocess.SubprocessError) as exc:
+        raise HTTPException(400, str(exc)[-300:])
+
+
+@app.delete("/api/projects/{pid}/library/{mid}")
+def delete_library(pid: str, mid: str) -> dict:
+    pdir(pid)
+    _check_id(mid)
+    state = {}
+
+    def fn(p: dict) -> None:
+        if mid not in _library_of(p):
+            raise HTTPException(404, "Mídia não encontrada.")
+        versions.save(pdir(pid), p, "Antes de apagar uma mídia", auto=True)
+        p["library"] = [m for m in p["library"] if m["id"] != mid]
+        state["removed"] = library.strip_refs(p, mid)
+    p = mutate(pid, fn)
+    library.remove_files(media_dir(pid), mid)
+    return {"ok": True, "removed": state["removed"], "library": p["library"]}
+
+
+@app.get("/api/projects/{pid}/media/library/{mid}")
+def media_library(pid: str, mid: str, thumb: int = 0):
+    m = _library_of(load(pid)).get(_check_id(mid))
+    if m is None:
+        raise HTTPException(404)
+    f = media_dir(pid) / (m.get("thumb") if thumb and m.get("thumb") else m.get("preview") or m["file"])
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+# ---------------------------------------------------------------------------
+# Versões do projeto (salvar um estado da edição e voltar a ele)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/projects/{pid}/versions")
+def list_versions(pid: str) -> list[dict]:
+    return versions.listing(pdir(pid))
+
+
+@app.post("/api/projects/{pid}/versions")
+def save_version(pid: str, body: dict = Body(default={})) -> list[dict]:
+    p = load(pid)
+    if p.get("status") != "ready":
+        raise HTTPException(409, "O projeto ainda não está pronto.")
+    versions.save(pdir(pid), p, str(body.get("name") or "").strip()[:80] or "Versão salva")
+    return versions.listing(pdir(pid))
+
+
+@app.post("/api/projects/{pid}/versions/{vid}/restore")
+def restore_version(pid: str, vid: str) -> dict:
+    d = pdir(pid)
+    data = versions.read(d, _check_id(vid))
+    if data is None:
+        raise HTTPException(404, "Versão não encontrada.")
+    state: dict = {}
+
+    def fn(p: dict) -> None:
+        versions.save(d, p, "Antes de voltar uma versão", auto=True)
+        versions.apply(p, data)
+        lib = _library_of(p)
+        dur = float(p["source"]["duration"])
+        p["timeline"] = _clean_clips(p.get("timeline"), dur, lib)      # mídia apagada depois da versão
+        for sh in p.get("shorts") or []:
+            sh["clips"] = _clean_clips(sh.get("clips"), dur, lib)
+        state["rebuilt"], state["todo"] = captions_sync(pid, p)
+    q = mutate(pid, fn)
+    _caption_reply(pid, q, state)
+    return get_project(pid)
+
+
+@app.delete("/api/projects/{pid}/versions/{vid}")
+def delete_version(pid: str, vid: str) -> list[dict]:
+    d = pdir(pid)
+    versions.delete(d, _check_id(vid))
+    return versions.listing(d)
 
 
 # ---------------------------------------------------------------------------
@@ -1659,7 +1965,7 @@ def _render_job(pid: str, targets: list[str]):
                               S.cache_dir / "render" / f"{pid}_{job['id']}_{i}", cache_dir=S.cache_dir,
                               music_path=music_path(pid, p), lut_path=lut_path(pid, p),
                               logo_path=logo_path(pid, p), progress=prog,
-                              cancel=cancel)
+                              cancel=cancel, media_dir=media_dir(pid))
             item = {"name": fname, "target": target, "label": label, "created": time.time(),
                     "size": (out_dir / fname).stat().st_size,
                     **{k: r[k] for k in ("duration", "width", "height", "fps", "encoder", "loudness",

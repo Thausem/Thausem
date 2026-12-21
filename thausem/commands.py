@@ -31,6 +31,8 @@ from typing import Any, Callable
 from . import autoedit, beats
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, get_profile, short_rule
 from .retime import FREEZE_SPAN, clip_out_length, clip_pieces, sequence, src_to_out_in_clip, timeline_length
+from .transitions import (JOIN_STYLES, TRANSITION_DEFAULT, TRANSITIONS as TRANSITION_INFO, apply_joins, contiguous,
+                          is_source, joins_of, same_image, set_transition)
 
 PACE_REGIONS = {"start": "no começo", "middle": "no meio", "end": "no final", "all": ""}
 # segundos mínimos guardados antes e depois do lance ao tirar as partes paradas
@@ -40,7 +42,7 @@ PACE_KEEP = {"cs2": (1.0, 0.7), "lol": (1.8, 1.2), "free": (1.2, 0.9)}
 STYLES = {
     "trailer": ("trailer", [
         {"op": "color_preset", "param": "punchy"},
-        {"op": "transition", "param": "black"},
+        {"op": "joins", "param": "cinema"},
         {"op": "slowmo", "where": "best", "index": 3},
         {"op": "sfx_add", "param": "riser", "where": "start"},
         {"op": "end_fade", "value": 2.0},
@@ -48,10 +50,11 @@ STYLES = {
     "dynamic": ("dinâmico", [
         {"op": "tighten", "param": "all", "action": "inc"},
         {"op": "zoom", "action": "inc", "where": "kills"},
+        {"op": "joins", "param": "dinamico"},
         {"op": "sfx_add", "param": "whoosh", "where": "all"},
     ]),
     "calm": ("limpo, sem efeitos", [
-        {"op": "transition", "param": "cut"},
+        {"op": "joins", "param": "seco", "value": 0.25},
         {"op": "slowmo_off"},
         {"op": "freeze_off"},
         {"op": "audio", "param": "sfx", "action": "off"},
@@ -121,8 +124,21 @@ AUDIO_PARAMS = {
     "loudness": (1.5, -20.0, -9.0, -14.0, "volume final (LUFS)"),
 }
 
-TRANSITIONS = {"cut": "corte seco", "black": "escurecer", "flash": "flash branco", "dissolve": "dissolver"}
-TRANSITION_DEFAULT = {"black": 0.4, "flash": 0.3, "dissolve": 0.5}
+TRANSITIONS = {k: t.say for k, t in TRANSITION_INFO.items()}
+JOIN_NAMES = {"suave": "suaves", "dinamico": "dinâmicas", "cinema": "de cinema", "seco": "secas"}
+# Áreas do HUD para esconder (fração da tela, HUD padrão 16:9): a pessoa ajusta arrastando na prévia
+HIDE_AREAS = {
+    "chat": ("chat", {"lol": (0.0, 0.60, 0.26, 0.21), "cs2": (0.0, 0.70, 0.28, 0.18), "free": (0.0, 0.65, 0.28, 0.2)}),
+    "minimap": ("minimapa", {"lol": (0.84, 0.72, 0.16, 0.28), "cs2": (0.0, 0.0, 0.17, 0.3), "free": (0.8, 0.7, 0.2, 0.3)}),
+    "killfeed": ("kill feed", {"lol": (0.80, 0.18, 0.20, 0.30), "cs2": (0.72, 0.05, 0.28, 0.22),
+                               "free": (0.72, 0.05, 0.28, 0.22)}),
+    "area": ("área", {"free": (0.38, 0.42, 0.24, 0.14)}),
+}
+HIDE_KINDS = {"blur": "desfocado", "pixel": "pixelado", "black": "tampado de preto"}
+CLIP_LOOK = {   # parâmetro: (passo, mínimo, máximo, padrão, nome)
+    "bright": (0.08, -0.5, 0.5, 0.0, "brilho"), "contrast": (0.12, 0.4, 2.0, 1.0, "contraste"),
+    "sat": (0.25, 0.0, 3.0, 1.0, "saturação"),
+}
 LAYOUTS = {"crop": "recorte em tela cheia", "blur": "inteiro com fundo desfocado", "split": "facecam em cima"}
 LOGO_POS = {"tl": "canto superior esquerdo", "tr": "canto superior direito", "bl": "canto inferior esquerdo",
             "br": "canto inferior direito"}
@@ -149,7 +165,11 @@ OPS = {
     "color_preset": "predefinição de cor (param = auto|neutral|vivid|punchy|soft|original|bw)",
     "audio": "volume/áudio (param = game_volume|voice_volume|music_volume|sfx|ducking|voice_enhance|compressor|loudness)",
     "beatsync": "encaixa os cortes na batida da música",
-    "transition": "transição entre clipes (param = cut|black|flash|dissolve; value = duração)",
+    "transition": "transição entre clipes (param = uma das transições da lista; value = duração; where = em qual corte)",
+    "joins": "emendas entre os clipes do vídeo todo, imagem e som (param = suave|dinamico|cinema|seco; value = segundos "
+             "de mistura do som)",
+    "replay": "repete um lance em câmera lenta logo depois dele, com o texto REPLAY (where = best|cursor|index; value = "
+              "velocidade)",
     "end_fade": "escurece/abaixa o som no final (value = segundos; action off tira)",
     "slowmo": "câmera lenta com zoom de impacto (value = velocidade, ex. 0.5)",
     "slowmo_off": "tira câmera lenta e zoom",
@@ -162,6 +182,11 @@ OPS = {
     "delete_clip": "apaga clipe(s)",
     "mute_clip": "tira o som do(s) clipe(s) (action off devolve o som)",
     "clip_volume": "volume do(s) clipe(s) (value = 0–2)",
+    "clip_look": "cor só de um clipe (param = bright|contrast|sat|bw|flip|reset; action inc/dec/off; where)",
+    "clip_fade": "som do clipe entra ou sai aos poucos (param = in|out|both; value = segundos; action off tira)",
+    "trim": "apara a ponta do clipe até o cursor (param = start tira o que vem antes; end tira o que vem depois)",
+    "hide": "esconde uma área da gravação (param = chat|minimap|killfeed|area; text = blur|pixel|black; action off tira)",
+    "save_version": "guarda uma versão da edição para voltar depois (text = nome)",
     "text_add": "texto na tela (text; param = title|hype|lower|cta; value = duração; value2 = instante)",
     "text_remove": "apaga os textos",
     "hook": "frase de gancho dos cortes verticais (text; action off tira)",
@@ -336,6 +361,10 @@ def locate(clips: list[dict], t: float) -> tuple[int, float] | None:
     return _index(clips, c), float(c["end"])
 
 
+def _is_image(p: dict, c: dict) -> bool:
+    return bool(c.get("media")) and any(m["id"] == c["media"] and m.get("kind") == "image" for m in p.get("library") or [])
+
+
 def _index(clips: list[dict], c: dict) -> int:
     return next(i for i, k in enumerate(clips) if k is c)
 
@@ -383,7 +412,7 @@ def targets(p: dict, sq: Seq, op: dict, ctx: Ctx, default: str = "cursor") -> li
         kt = _kill_times(p)
         out = []
         for i, c in live:
-            if c.get("freeze"):
+            if not is_source(c):
                 continue
             inside = [t for t in kt if c["start"] <= t <= c["end"]]
             if inside:
@@ -395,7 +424,7 @@ def targets(p: dict, sq: Seq, op: dict, ctx: Ctx, default: str = "cursor") -> li
         return out
     if where == "best":
         n = max(1, min(20, abs(int(op.get("index") or 1))))
-        ranked = sorted((ic for ic in live if not ic[1].get("freeze")), key=lambda ic: float(ic[1].get("score", 0)),
+        ranked = sorted((ic for ic in live if is_source(ic[1])), key=lambda ic: float(ic[1].get("score", 0)),
                         reverse=True)[:n]
         kt = _kill_times(p)
         out = []
@@ -412,6 +441,21 @@ def targets(p: dict, sq: Seq, op: dict, ctx: Ctx, default: str = "cursor") -> li
 # ---------------------------------------------------------------------------
 # Edições de clipe
 # ---------------------------------------------------------------------------
+
+def _head(c: dict, end: float, **kw) -> dict:
+    """Começo de um clipe dividido (fica com a transição de entrada)."""
+    a = {**c, "end": round(end, 3), **kw}
+    a.pop("fade_out", None)
+    return a
+
+
+def _rest(c: dict, start: float, **kw) -> dict:
+    """Resto de um clipe dividido: continua a imagem, então não herda transição nem fade de entrada."""
+    b = {**c, "id": _id(), "start": round(start, 3), **kw}
+    for k in ("transition", "transition_dur", "tr_auto", "fade_in"):
+        b.pop(k, None)
+    return b
+
 
 IMPACT = {"cs2": (0.5, 0.9, 1.15, 0.2, 0.12), "lol": (0.6, 1.2, 1.06, 0.25, 0.18)}
 
@@ -435,14 +479,13 @@ def _impact(clips: list[dict], i: int, t: float | None, mode: str, speed: float 
     if c["end"] - c["start"] > secs + 0.8:
         parts = []
         if s0 - c["start"] >= 0.1:
-            parts.append({**c, "id": _id(), "end": round(s0, 3), "speed": 1.0, "ramp": 0.0, "zoom": 1.0})
-        parts.append({**c, "id": _id(), "start": round(s0, 3), "end": round(s1, 3), **fx, "fx_t": round(t, 3)})
+            parts.append(_head(c, s0, id=_id(), speed=1.0, ramp=0.0, zoom=1.0))
+        mid = {**fx, "end": round(s1, 3), "fx_t": round(t, 3)}
+        parts.append(_rest(c, s0, **mid) if parts else {**c, "id": _id(), **mid})
         if c["end"] - s1 >= 0.1:
-            parts.append({**c, "id": _id(), "start": round(s1, 3), "speed": 1.0, "ramp": 0.0, "zoom": 1.0})
-        for k, pt in enumerate(parts):
-            if k > 0:
-                pt.pop("transition", None)
-                pt.pop("transition_dur", None)
+            parts[-1].pop("fade_out", None)
+            parts.append(_rest(c, s1, speed=1.0, ramp=0.0, zoom=1.0))
+        for pt in parts:
             if pt.get("fx_t") is not None and not (pt["start"] <= pt["fx_t"] <= pt["end"]):
                 pt.pop("fx_t", None)
         clips[i:i + 1] = parts
@@ -459,17 +502,15 @@ def _freeze(clips: list[dict], i: int, t: float | None, hold: float, zoom: float
     f = {"id": _id(), "start": round(t, 3), "end": round(t + FREEZE_SPAN, 3), "freeze": True, "hold": round(hold, 2),
          "speed": 1.0, "ramp": 0.0, "zoom": zoom, "zoom_ease": 0.0, "enabled": True, "label": "Congelado",
          "kind": "freeze", "score": 0.0, "group": _id(), "kills": 0,
-         "zoom_x": c.get("zoom_x", 0.5), "zoom_y": c.get("zoom_y", 0.5)}
+         "zoom_x": c.get("zoom_x", 0.5), "zoom_y": c.get("zoom_y", 0.5),
+         **{k: c[k] for k in ("media", "bright", "contrast", "sat", "flip") if k in c}}
     if t - c["start"] < 0.1:
         clips.insert(i, f)
         return i
     if c["end"] - t < 0.1:
         clips.insert(i + 1, f)
         return i + 1
-    a = {**c, "end": round(t, 3)}
-    b = {**c, "id": _id(), "start": round(t, 3)}
-    b.pop("transition", None)
-    b.pop("transition_dur", None)
+    a, b = _head(c, t), _rest(c, t)
     if c.get("fx_t") is not None:
         if c["fx_t"] < t:
             b.pop("fx_t", None)
@@ -483,10 +524,7 @@ def _split(clips: list[dict], i: int, t: float) -> bool:
     c = clips[i]
     if c.get("freeze") or not (c["start"] + 0.1 < t < c["end"] - 0.1):
         return False
-    a = {**c, "end": round(t, 3)}
-    b = {**c, "id": _id(), "start": round(t, 3)}
-    b.pop("transition", None)
-    b.pop("transition_dur", None)
+    a, b = _head(c, t), _rest(c, t)
     if c.get("fx_t") is not None:
         if c["fx_t"] < t:
             b.pop("fx_t", None)
@@ -514,10 +552,7 @@ def cut_range(clips: list[dict], a: float, b: float) -> list[dict]:
             continue
         if o0 < a and o1 > b:
             s_a, s_b = out_to_src(c, a - o0), out_to_src(c, b - o0)
-            first = {**c, "end": round(s_a, 3)}
-            second = {**c, "id": _id(), "start": round(s_b, 3)}
-            second.pop("transition", None)
-            second.pop("transition_dur", None)
+            first, second = _head(c, s_a), _rest(c, s_b)
             out += [x for x in (first, second) if x["end"] - x["start"] >= 0.1]
         elif o0 < a:
             c2 = {**c, "end": round(out_to_src(c, a - o0), 3)}
@@ -536,18 +571,19 @@ def cut_range(clips: list[dict], a: float, b: float) -> list[dict]:
 def ripple(owner: dict, a: float, b: float) -> None:
     """Textos e efeitos depois de um trecho apagado andam junto com o vídeo."""
     d = b - a
-    texts = []
-    for t in owner.get("texts") or []:
-        if t["start"] >= b:
-            texts.append({**t, "start": round(t["start"] - d, 3), "end": round(t["end"] - d, 3)})
-        elif t["end"] <= a:
-            texts.append(t)
-        elif t["start"] < a:
-            texts.append({**t, "end": round(max(t["start"] + 0.1, a + max(0.0, t["end"] - b)), 3)})
-        elif t["end"] > b:
-            texts.append({**t, "start": round(a, 3), "end": round(a + t["end"] - b, 3)})
-    if "texts" in owner or texts:
-        owner["texts"] = [t for t in texts if t["end"] - t["start"] >= 0.1]
+    for key in ("texts", "overlays"):
+        items = []
+        for t in owner.get(key) or []:
+            if t["start"] >= b:
+                items.append({**t, "start": round(t["start"] - d, 3), "end": round(t["end"] - d, 3)})
+            elif t["end"] <= a:
+                items.append(t)
+            elif t["start"] < a:
+                items.append({**t, "end": round(max(t["start"] + 0.1, a + max(0.0, t["end"] - b)), 3)})
+            elif t["end"] > b:
+                items.append({**t, "start": round(a, 3), "end": round(a + t["end"] - b, 3)})
+        if key in owner or items:
+            owner[key] = [t for t in items if t["end"] - t["start"] >= 0.1]
     marks = []
     for m in owner.get("sfx_marks") or []:
         if m["t"] >= b:
@@ -566,7 +602,7 @@ def fit_clips(clips: list[dict], target: float, src_dur: float) -> None:
             return
         k = target / cur
         for c in clips:
-            if not c.get("enabled", True) or c.get("freeze"):
+            if not c.get("enabled", True) or not is_source(c):
                 continue
             L = c["end"] - c["start"]
             nl = max(0.5, L * k)
@@ -686,6 +722,10 @@ def _reedit(p: dict, ctx: Ctx, mode: str, fmt: str | None, duration: float, shor
                               tiktok60=bool(opts.get("tiktok60")), info=p.get("source"))
     if only_timeline:
         p["timeline"] = edit["timeline"]
+        if (p.get("joins") or {}).get("user"):       # emendas escolhidas à mão continuam valendo
+            apply_joins(p["timeline"], joins_of(p)["style"])
+        else:
+            p["joins"] = edit["joins"]
         p["target_duration"] = edit["target_duration"]
         p["warnings"] = edit["warnings"]
         p["options"] = {**opts, "duration": edit["target_duration"]}
@@ -814,7 +854,7 @@ def h_audio(p, op, ctx, out):
         out.done.append("Ainda não há música no projeto: envie uma na aba Áudio (o volume já fica ajustado).")
     if param == "sfx" and action == "off":
         for sq in seqs_for(p, op, ctx, "all"):
-            sq.owner["sfx_marks"] = []
+            sq.owner["sfx_marks"] = [m for m in sq.owner.get("sfx_marks") or [] if m.get("voice")]
         out.done.append("Efeitos sonoros desligados (os automáticos e os colocados à mão).")
         return
     pct = lambda x: f"{round(x * 100)}%"  # noqa: E731
@@ -833,13 +873,34 @@ def h_beatsync(p, op, ctx, out):
         out.done.append(f"{_cap(sq.name)}: {n} corte(s) encaixado(s) na batida.")
 
 
+def _joints(clips: list[dict]) -> list[int]:
+    """Índices dos clipes que começam num corte de verdade (a imagem muda de lugar)."""
+    live = [i for i, c in enumerate(clips) if c.get("enabled", True)]
+    return [i for a, i in zip(live, live[1:]) if not same_image(clips[a], clips[i])]
+
+
 def h_transition(p, op, ctx, out):
     kind = op.get("param") or ("cut" if op.get("action") == "off" else None)
+    if kind is None and op.get("action") in ("inc", "dec"):       # "transições mais lentas"
+        k = 1.5 if op["action"] == "inc" else 1 / 1.5
+        n = 0
+        for sq in seqs_for(p, op, ctx):
+            for c in sq.clips:
+                if c.get("transition") and c.get("enabled", True):
+                    d = float(c.get("transition_dur") or TRANSITION_DEFAULT.get(c["transition"], 0.4))
+                    c["transition_dur"] = round(min(2.0, max(0.1, d * k)), 3)
+                    n += 1
+            out.changed.add(sq.sid)
+        if not n:
+            raise CommandError("Ainda não há transições nesse vídeo (experimente “emendas mais suaves”).")
+        out.done.append(f"Transições mais {'longas' if k > 1 else 'curtas'} em {n} corte(s).")
+        return
     if kind is None:
         kind = {"cs2": "flash", "lol": "flash"}.get(p.get("mode"), "dissolve")
     if kind not in TRANSITIONS:
-        raise CommandError("Transição desconhecida: use corte seco, escurecer, flash ou dissolver.")
+        raise CommandError("Transição desconhecida. As que existem: " + ", ".join(TRANSITIONS.values()) + ".")
     d = op.get("value")
+    dur = round(min(2.0, max(0.05, d if d else TRANSITION_DEFAULT.get(kind, 0.4))), 3)
     for sq in seqs_for(p, op, ctx):
         clips = sq.clips
         _need_ready_clips(sq)
@@ -847,26 +908,184 @@ def h_transition(p, op, ctx, out):
         if where == "all":     # entre clipes: o primeiro só ganha transição se for pedido
             idx = [i for i, c in enumerate(clips) if c.get("enabled", True)]
             if kind != "cut":
-                idx = idx[1:]
+                idx = _joints(clips) or idx[1:]
         else:
             idx = [i for i, _t in targets(p, sq, op, ctx)]
         n = 0
         for i in idx:
-            c = clips[i]
-            if kind == "cut":
-                if c.pop("transition", None):
-                    n += 1
-                c.pop("transition_dur", None)
-            else:
-                c["transition"] = kind
-                c["transition_dur"] = round(min(2.0, max(0.05, d if d else TRANSITION_DEFAULT[kind])), 3)
-                n += 1
+            n += kind != "cut" or bool(clips[i].get("transition"))
+            set_transition(clips[i], kind, dur)
         out.changed.add(sq.sid)
         if kind == "cut":
             out.done.append(f"{_cap(sq.name)}: {n} transição(ões) trocada(s) por corte seco.")
         else:
-            dur = fmt_num(d if d else TRANSITION_DEFAULT[kind])
-            out.done.append(f"{_cap(sq.name)}: {TRANSITIONS[kind]} ({dur} s) em {n} corte(s).")
+            out.done.append(f"{_cap(sq.name)}: {TRANSITIONS[kind]} ({fmt_num(dur)} s) em {n} corte(s).")
+
+
+def h_joins(p, op, ctx, out):
+    style = op.get("param") if op.get("param") in JOIN_STYLES else None
+    if style is None:
+        style = "seco" if op.get("action") in ("off", "dec") else "suave"
+    st = JOIN_STYLES[style]
+    audio = _num(op.get("value"), 0.0, 1.5, st.audio)
+    n = 0
+    seqs = seqs_for(p, op, ctx)
+    for sq in seqs:
+        n += apply_joins(sq.clips, style)
+        out.changed.add(sq.sid)
+    p["joins"] = {"style": style, "audio": round(audio, 3), "user": True}
+    which = seqs[0].name if len(seqs) == 1 else f"{len(seqs)} vídeos"
+    what = f"{n} corte(s) com transição nova" if n else "as transições já eram essas"
+    out.done.append(f"Emendas {JOIN_NAMES[style]} no {which}: {what}, e o som de um clipe se mistura com o do outro por "
+                    f"{fmt_num(audio)} s." if len(seqs) == 1 else
+                    f"Emendas {JOIN_NAMES[style]} em {which}: {what}, com {fmt_num(audio)} s de mistura no som.")
+
+
+def h_replay(p, op, ctx, out):
+    sp = op.get("value")
+    sp = min(0.9, max(0.2, sp / 100 if sp > 1 else sp)) if sp else 0.5
+    n = 0
+    for sq in seqs_for(p, op, ctx):
+        _need_ready_clips(sq)
+        if op.get("where"):
+            tg = targets(p, sq, op, ctx)
+        else:           # o lance do cursor, se ele tem um abate por perto; senão, o melhor do vídeo
+            tg = targets(p, sq, {**op, "where": "best"}, ctx)
+        for i, t in sorted(tg, key=lambda x: x[0], reverse=True)[:3]:
+            c = sq.clips[i]
+            if c.get("freeze") or _is_image(p, c):
+                continue
+            t = float(t if t is not None else c.get("fx_t", (c["start"] + c["end"]) / 2))
+            # o lance pode estar dividido (câmera lenta): o replay entra depois do último pedaço dele
+            last = i
+            while last + 1 < len(sq.clips) and contiguous(sq.clips[last], sq.clips[last + 1]):
+                last += 1
+            limit = float(p["source"]["duration"]) if not c.get("media") else c["end"]
+            a, b = max(0.0, t - 1.1), min(limit, t + 0.7)
+            if b - a < 0.4:
+                continue
+            r = {"id": _id(), "start": round(a, 3), "end": round(b, 3), "speed": round(sp, 3), "ramp": 0.0,
+                 "zoom": 1.12, "zoom_ease": 0.3, "enabled": True, "label": "Replay", "kind": "replay",
+                 "score": 0.0, "group": _id(), "kills": 0, "fx_t": round(t, 3), "transition": "whip",
+                 "transition_dur": 0.3, **({"media": c["media"]} if c.get("media") else {})}
+            sq.clips.insert(last + 1, r)
+            at, L = _out_time(sq.clips, last + 1, None), clip_out_length(r)
+            nxt = next((x for x in sq.clips[last + 2:] if x.get("enabled", True)), None)
+            if nxt is not None and not nxt.get("transition"):
+                set_transition(nxt, "whip", 0.3)
+            ripple_insert(sq.owner, at, L)
+            vert = sq.short is not None
+            sq.owner.setdefault("texts", []).append(
+                {"id": _id(), "text": "REPLAY", "start": round(at + 0.15, 2), "end": round(at + L - 0.1, 2),
+                 "x": 0.5 if vert else 0.14, "y": 0.3 if vert else 0.1, "size": 0.06, "color": "#FFE500",
+                 "box_color": "#000000", "style": "box", "anim": "fade"})
+            n += 1
+        if n:
+            out.changed.add(sq.sid)
+    if not n:
+        raise CommandError("Não achei o lance para repetir (ponha o cursor nele ou diga “replay do melhor lance”).")
+    out.done.append(f"Replay em câmera lenta ({fmt_num(sp)}x) depois de {n} lance(s).")
+
+
+def h_clip_look(p, op, ctx, out):
+    param = op.get("param") or "bright"
+    if param not in (*CLIP_LOOK, "bw", "flip", "reset"):
+        raise CommandError("No clipe dá para mudar brilho, contraste, saturação, preto e branco e espelhar.")
+    n = 0
+    for sq in seqs_for(p, op, ctx):
+        for i, _t in targets(p, sq, op, ctx, default="cursor"):
+            c = sq.clips[i]
+            if param == "reset" or (param == "bw" and op.get("action") == "off"):
+                for k in ("bright", "contrast", "sat", "flip") if param == "reset" else ("sat",):
+                    c.pop(k, None)
+            elif param == "bw":
+                c["sat"] = 0.0
+            elif param == "flip":
+                if c.get("flip") or op.get("action") == "off":
+                    c.pop("flip", None)
+                else:
+                    c["flip"] = "h"
+            else:
+                step, lo, hi, dflt, _name = CLIP_LOOK[param]
+                v = _step(float(c.get(param, dflt)), op.get("action") or "inc", op.get("value"), step, lo, hi, dflt)
+                c[param] = v
+            n += 1
+        out.changed.add(sq.sid)
+    if not n:
+        raise CommandError("Não achei o clipe.")
+    name = {"bw": "preto e branco", "flip": "espelhado", "reset": "cor do clipe de volta ao normal"}.get(param) \
+        or CLIP_LOOK[param][4] + (" menor" if op.get("action") == "dec" else " maior" if op.get("action") != "off" else " normal")
+    out.done.append(f"Só neste clipe: {name}." if n == 1 else f"{_cap(name)} em {n} clipes.")
+
+
+def h_clip_fade(p, op, ctx, out):
+    side = op.get("param") if op.get("param") in ("in", "out", "both") else "both"
+    d = round(min(10.0, max(0.1, op.get("value") or 0.8)), 2)
+    n = 0
+    for sq in seqs_for(p, op, ctx):
+        for i, _t in targets(p, sq, op, ctx, default="cursor"):
+            for k, on in (("fade_in", side in ("in", "both")), ("fade_out", side in ("out", "both"))):
+                if on:
+                    sq.clips[i].pop(k, None)
+                    if op.get("action") != "off":
+                        sq.clips[i][k] = d
+            n += 1
+        out.changed.add(sq.sid)
+    if not n:
+        raise CommandError("Não achei o clipe.")
+    what = {"in": "entra", "out": "sai", "both": "entra e sai"}[side]
+    out.done.append("O som do clipe voltou ao normal." if op.get("action") == "off" else
+                    f"O som {what} aos poucos ({fmt_num(d)} s) em {n} clipe(s).")
+
+
+def h_trim(p, op, ctx, out):
+    sq = seqs_for(p, op, ctx)[0]
+    loc = locate(sq.clips, ctx.t if sq.sid == ctx.target else 0.0)
+    if not loc:
+        raise CommandError("Ponha o cursor dentro do clipe que quer aparar.")
+    i, t = loc
+    c = sq.clips[i]
+    side = "end" if op.get("param") == "end" else "start"
+    if c.get("freeze") or not (c["start"] + 0.05 < t < c["end"] - 0.05):
+        raise CommandError("Ponha o cursor dentro do clipe (longe das pontas) para aparar.")
+    o0 = next(o for x, o, _e in sequence(sq.clips) if x is c)
+    L0 = clip_out_length(c)
+    if side == "start":
+        c["start"] = round(t, 3)
+        cut = L0 - clip_out_length(c)
+        ripple(sq.owner, o0, o0 + cut)
+    else:
+        c["end"] = round(t, 3)
+        L1 = clip_out_length(c)
+        ripple(sq.owner, o0 + L1, o0 + L0)
+        cut = L0 - L1
+    if c.get("fx_t") is not None and not (c["start"] <= c["fx_t"] <= c["end"]):
+        c.pop("fx_t", None)
+    out.changed.add(sq.sid)
+    out.done.append(f"Clipe aparado: tirei {fmt_num(cut, 1)} s do {'começo' if side == 'start' else 'fim'}.")
+
+
+def h_hide(p, op, ctx, out):
+    area = op.get("param") if op.get("param") in HIDE_AREAS else "area"
+    label, boxes = HIDE_AREAS[area]
+    if op.get("action") == "off":
+        old = p.get("masks") or []
+        p["masks"] = [m for m in old if op.get("param") in HIDE_AREAS and m.get("label") != area]
+        out.done.append(f"{len(old) - len(p['masks'])} área(s) escondida(s) voltaram a aparecer.")
+        return
+    kind = op.get("text") if op.get("text") in HIDE_KINDS else "blur"
+    x, y, w, h = boxes.get(p.get("mode", "free"), boxes["free"])
+    masks = [m for m in p.get("masks") or [] if area == "area" or m.get("label") != area]
+    p["masks"] = [*masks, {"id": _id(), "x": x, "y": y, "w": w, "h": h, "kind": kind, "enabled": True, "label": area}]
+    out.client.append("mask")
+    out.done.append(f"{_cap(label)} {HIDE_KINDS[kind]} em todos os vídeos. "
+                    "Confira na prévia: arraste a caixa se o seu HUD fica em outro lugar.")
+
+
+def h_save_version(p, op, ctx, out):
+    name = (op.get("text") or "").strip()[:80] or "Versão salva"
+    out.jobs.append({"kind": "version", "name": name})
+    out.done.append(f"Versão “{name}” guardada. Para voltar a ela, abra Versões no topo da tela.")
 
 
 def h_end_fade(p, op, ctx, out):
@@ -895,7 +1114,7 @@ def h_slowmo(p, op, ctx, out):
         if not tg and op.get("where") in (None, "kills"):
             tg = targets(p, sq, {**op, "where": "best"}, ctx)
         for i, t in sorted(tg, key=lambda x: x[0], reverse=True):
-            if sq.clips[i].get("freeze"):
+            if sq.clips[i].get("freeze") or _is_image(p, sq.clips[i]):
                 continue
             _impact(sq.clips, i, t, mode, speed)
             total += 1
@@ -980,7 +1199,7 @@ def h_speed(p, op, ctx, out):
         tg = targets(p, sq, op, ctx, default="cursor")
         for i, _t in tg:
             c = sq.clips[i]
-            if c.get("freeze"):
+            if c.get("freeze") or _is_image(p, c):
                 continue
             cur = float(c.get("speed", 1.0))
             action = op.get("action") or ("set" if op.get("value") else "inc")
@@ -1187,7 +1406,7 @@ def h_sfx_remove(p, op, ctx, out):
     n = 0
     for sq in seqs_for(p, op, ctx):
         old = sq.owner.get("sfx_marks") or []
-        keep = [m for m in old if op.get("param") in SFX_NAMES and m.get("name") != op["param"]]
+        keep = [m for m in old if m.get("voice") or (op.get("param") in SFX_NAMES and m.get("name") != op["param"])]
         n += len(old) - len(keep)
         sq.owner["sfx_marks"] = keep
     out.done.append(f"{n} efeito(s) sonoro(s) apagado(s).")
@@ -1331,16 +1550,17 @@ def ripple_insert(owner: dict, at: float, d: float) -> None:
     """Textos e efeitos depois de `at` andam `d` segundos (o vídeo ficou mais longo ali)."""
     if d <= 0:
         return
-    texts = []
-    for t in owner.get("texts") or []:
-        if t["start"] >= at:
-            texts.append({**t, "start": round(t["start"] + d, 3), "end": round(t["end"] + d, 3)})
-        elif t["end"] > at:
-            texts.append({**t, "end": round(t["end"] + d, 3)})
-        else:
-            texts.append(t)
-    if "texts" in owner:
-        owner["texts"] = texts
+    for key in ("texts", "overlays"):
+        items = []
+        for t in owner.get(key) or []:
+            if t["start"] >= at:
+                items.append({**t, "start": round(t["start"] + d, 3), "end": round(t["end"] + d, 3)})
+            elif t["end"] > at:
+                items.append({**t, "end": round(t["end"] + d, 3)})
+            else:
+                items.append(t)
+        if key in owner:
+            owner[key] = items
     if "sfx_marks" in owner:
         owner["sfx_marks"] = [{**m, "t": round(m["t"] + d, 3)} if m["t"] >= at else m for m in owner["sfx_marks"]]
 
@@ -1375,11 +1595,11 @@ def h_tighten(p, op, ctx, out):
     for sq in seqs_for(p, op, ctx):
         _need_ready_clips(sq)
         before = seq_len(sq.clips)
-        chosen = [it for it in _region(sequence(sq.clips), region) if not it[0].get("freeze")]
+        chosen = [it for it in _region(sequence(sq.clips), region) if is_source(it[0])]
         n = 0
         if loosen:
             # dá mais respiro: começa um pouco antes e termina um pouco depois, sem repetir imagem do vizinho
-            live = [c for c in sq.clips if c.get("enabled", True) and not c.get("freeze")]
+            live = [c for c in sq.clips if c.get("enabled", True) and is_source(c)]
             for c, o0, _o1 in reversed(chosen):
                 i = next(j for j, x in enumerate(live) if x is c)
                 prev_end = live[i - 1]["end"] if i > 0 and live[i - 1]["end"] <= c["start"] else 0.0
@@ -1473,7 +1693,9 @@ _HANDLERS: dict[str, Callable] = {
     "text_remove": h_text_remove, "hook": h_hook, "sfx_add": h_sfx_add, "sfx_remove": h_sfx_remove,
     "captions": h_captions, "burn_captions": h_burn_captions, "layout": h_layout,
     "export_settings": h_export_settings, "end_screen": h_end_screen, "shorts_regen": h_shorts_regen,
-    "logo": h_logo, "export": h_export, "tighten": h_tighten, "style": h_style,
+    "logo": h_logo, "export": h_export, "tighten": h_tighten, "style": h_style, "joins": h_joins,
+    "replay": h_replay, "clip_look": h_clip_look, "clip_fade": h_clip_fade, "trim": h_trim, "hide": h_hide,
+    "save_version": h_save_version,
 }
 assert set(_HANDLERS) == set(OPS)
 

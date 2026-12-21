@@ -67,8 +67,8 @@ def timeline_length(clips: list[dict]) -> float:
 
 def src_to_out_in_clip(clip: dict, t: float) -> float | None:
     """Tempo de saída (relativo ao início do clipe) de um instante da origem."""
-    if clip.get("freeze"):
-        return None     # o quadro congelado repete um instante que já apareceu
+    if clip.get("freeze") or clip.get("media"):
+        return None     # o quadro congelado repete um instante; a mídia importada não é da gravação
     if not (clip["start"] - 1e-6 <= t <= clip["end"] + 1e-6):
         return None
     acc = 0.0

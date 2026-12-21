@@ -20,6 +20,7 @@ import numpy as np
 from .analysis import Analysis, color_stats, dead_mask, kill_events, ranges, score as compute_score
 from .profiles import SHORT_PLATFORMS, Format, Profile, get_profile, short_rule
 from .retime import timeline_length
+from .transitions import JOIN_DEFAULT, JOIN_STYLES, apply_joins, joins_of
 
 
 def _id() -> str:
@@ -842,11 +843,9 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
                 break
             budget -= over
         fit_exact(timeline, target, a.duration)
-        # Abertura (gancho) -> flash branco curto -> começo da história.
-        if timeline and timeline[0].get("kind") == "teaser":
-            nxt = next((c for c in timeline[1:] if c.get("kind") != "teaser"), None)
-            if nxt is not None:
-                nxt["transition"], nxt["transition_dur"] = "flash", 0.3
+    # Emendas: dissolver curto entre os lances num vídeo contado em ordem, zoom/chicote/flash em montagem.
+    style = "dinamico" if fmt.order == "crescendo" else JOIN_DEFAULT
+    apply_joins(timeline, style)
 
     if profile.regions and not kills:
         warnings.append("Nenhum abate detectado no kill feed. Se o seu HUD não está na posição padrão "
@@ -857,6 +856,8 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
     if prefs.get("platforms"):
         keep = set(prefs["platforms"]) | ({"tiktok60"} if tiktok60 and "tiktok" in prefs["platforms"] else set())
         shorts = [x for x in shorts if x["platform"] in keep]
+    for sh in shorts:           # vertical: corte seco no lance, movimento entre lances diferentes
+        apply_joins(sh["clips"], "dinamico")
     curve_vals = [round(float(x), 3) for x in ctx.curve]
     result = {
         "mode": mode,
@@ -866,6 +867,7 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
         "target_duration": round(target, 2),
         "timeline": timeline,
         "shorts": shorts,
+        "joins": {"style": style, "audio": JOIN_STYLES[style].audio},
         "color": combine_color(auto, profile.color),
         "color_auto": auto,
         "color_look": profile.color,
@@ -921,6 +923,11 @@ def apply_edit(p: dict, edit: dict, keep_user: bool = True) -> None:
     p.update({k: edit[k] for k in ("mode", "mode_label", "format", "format_label", "target_duration", "timeline",
                                    "shorts", "color", "color_auto", "color_look", "curve", "events", "kills",
                                    "dead", "warnings")})
+    old_joins = p.get("joins") or {}
+    p["joins"] = edit["joins"]
+    if keep_user and old_joins.get("user"):      # estilo de emenda escolhido à mão continua valendo
+        p["joins"] = joins_of(p | {"joins": old_joins})
+        apply_joins(p["timeline"], p["joins"]["style"])
     audio = dict(edit["audio"])
     if keep_user and old_audio:
         for k in ("music_volume", "music_offset", "ducking"):

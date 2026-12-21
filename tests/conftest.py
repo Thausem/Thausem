@@ -8,7 +8,10 @@ import pytest
 # A configuração do servidor é lida quando ele é importado: define antes de qualquer teste.
 os.environ.update(THAUSEM_WORKSPACE=tempfile.mkdtemp(prefix="thausem-test-"), THAUSEM_PASSWORD="segredo",
                   THAUSEM_WHISPER_MODEL="tiny", THAUSEM_RENDER_WORKERS="1")
-os.environ.pop("THAUSEM_AI", None)
+# Nenhum teste fala com a Anthropic de verdade, nem se a máquina tiver uma conta conectada.
+for _k in ("THAUSEM_AI", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+    os.environ.pop(_k, None)
+os.environ["ANTHROPIC_CONFIG_DIR"] = tempfile.mkdtemp(prefix="thausem-sem-conta-")
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parent.parent))

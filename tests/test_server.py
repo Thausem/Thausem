@@ -67,7 +67,10 @@ def test_info_and_profiles(client):
     assert prof["cs2"]["short_rules"]["tiktok"]["max"] <= 60
     allp = client.get("/api/profiles").json()
     assert set(allp["sfx"]) >= {"whoosh", "impact", "riser", "pop", "ding"}
-    assert set(allp["transition_defaults"]) == {"black", "flash", "dissolve"}
+    assert set(allp["transition_defaults"]) >= {"black", "flash", "dissolve", "zoom", "whip", "glitch"}
+    assert {t["id"] for t in allp["transitions"]} == set(allp["transition_defaults"]) | {"cut"}
+    assert {t["group"] for t in allp["transitions"]} == set(allp["transition_groups"])
+    assert {j["id"] for j in allp["join_styles"]} >= {"suave", "dinamico", "cinema", "seco"}
     r = client.get("/api/sfx/whoosh")
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
     assert client.get("/api/sfx/nada").status_code == 404
@@ -150,7 +153,7 @@ def test_full_flow(client, cs2_sample):
     a = tl[0]
     tl[0] = {**a, "transition": "dissolve", "transition_dur": 9, "volume": 5, "zoom_x": -1, "zoom_y": 0.25}
     tl.insert(1, {"id": "frz1", "start": a["end"], "end": a["end"] + 3, "freeze": True, "hold": 99, "zoom": 1.15})
-    tl[2] = {**tl[2], "transition": "wipe", "mute": True}
+    tl[2] = {**tl[2], "transition": "nao-existe", "mute": True}
     texts = [{"text": "ACE", "start": 4, "end": 1, "x": 3, "y": 0.2, "size": 1, "color": "red", "style": "neon",
               "anim": "slide"}, "lixo"]
     marks = [{"name": "impact", "t": 3, "volume": 9}, {"name": "rm -rf", "t": 1}, {"name": "whoosh", "t": -5}]
@@ -316,3 +319,99 @@ def test_commands_and_auto_captions(client, cs2_sample, monkeypatch):
     r = client.put(f"/api/projects/{pid}/captions_auto", json={"enabled": False}).json()
     assert r["captions_auto"]["enabled"] is False
     assert client.delete(f"/api/projects/{pid}").json()["ok"]
+
+
+def test_library_versions_and_new_fields(client, cs2_sample, tmp_path, monkeypatch):
+    """Biblioteca de mídia, narração, áreas escondidas, versões e Claude simulado pelo servidor."""
+    from thausem import ai, media
+    _login(client)
+    pid = _upload(client, cs2_sample, mode="cs2", duration=20, shorts_count=1)
+    q = _wait(client, pid)
+    url = f"/api/projects/{pid}"
+    assert q["joins"]["style"] in ("suave", "dinamico") and q["library"] == [] and q["masks"] == []
+
+    def ff(*a):
+        subprocess.run([media.ffmpeg_bin(), "-y", "-v", "error", *map(str, a)], check=True)
+    ff("-f", "lavfi", "-i", "color=c=red:s=320x240:r=30:d=2", "-f", "lavfi", "-i", "sine=f=400:d=2", "-pix_fmt", "yuv420p",
+       tmp_path / "intro.mp4")
+    ff("-f", "lavfi", "-i", "color=c=yellow:s=120x60", "-frames:v", "1", tmp_path / "selo.png")
+    ff("-f", "lavfi", "-i", "sine=f=900:d=1", tmp_path / "voz.webm")
+
+    def send(name, **kw):
+        with open(tmp_path / name, "rb") as f:
+            return client.post(url + "/library", files={"file": (name, f)}, params=kw)
+    r = send("intro.mp4").json()
+    job = _job(client, r["job"]["id"], 60)
+    assert job["status"] == "done", job
+    intro = job["result"]["item"]
+    img, voz = send("selo.png").json()["item"], send("voz.webm", voice=1).json()["item"]
+    assert (intro["kind"], img["kind"], voz["kind"]) == ("video", "image", "audio") and voz["voice"] and voz["duration"] > 0.9
+    (tmp_path / "nota.txt").write_text("oi")
+    assert send("nota.txt").status_code == 400
+    (tmp_path / "falsa.png").write_text("oi")
+    assert send("falsa.png").status_code == 400
+    for m, ct in ((intro, "video/mp4"), (img, "image/png"), (voz, "audio/")):
+        g = client.get(f"{url}/media/library/{m['id']}")
+        assert g.status_code == 200 and g.headers["content-type"].startswith(ct)
+    assert client.get(f"{url}/media/library/{intro['id']}?thumb=1").headers["content-type"] == "image/jpeg"
+
+    tl = [{"id": "i", "media": intro["id"], "start": 0, "end": 99}, {"id": "x", "media": "0" * 12, "start": 0, "end": 1},
+          {**q["timeline"][0], "transition": "circle", "transition_dur": 0.4, "bright": 9, "sat": 0, "flip": "h", "fade_in": 0.5},
+          {"id": "g", "media": img["id"], "start": 0, "end": 2, "speed": 4}]
+    body = {"timeline": tl, "overlays": [{"media": img["id"], "start": 1, "end": 3, "x": 2, "w": 0.2, "anim": "slide"},
+                                          {"media": voz["id"], "start": 0, "end": 1}],
+            "masks": [{"x": 0.9, "y": 0.1, "w": 0.5, "h": 0.2, "kind": "???", "label": "chat"}],
+            "joins": {"style": "cinema", "audio": 9, "user": True},
+            "sfx_marks": [{"media": voz["id"], "t": 1, "volume": 1, "voice": True}, {"media": img["id"], "t": 1}]}
+    assert client.put(url, json=body).status_code == 200
+    q = client.get(url).json()
+    a, b, c = q["timeline"]
+    assert a["media"] == intro["id"] and a["end"] == pytest.approx(intro["duration"], abs=0.01)     # cabe na mídia
+    assert (b["transition"], b["bright"], b["sat"], b["flip"], b["fade_in"]) == ("circle", 0.5, 0, "h", 0.5)
+    assert c["speed"] == 1 and c["end"] == 2
+    [o] = q["overlays"]
+    assert o["x"] == 1 and o["anim"] == "slide"
+    [m] = q["masks"]
+    assert m["kind"] == "blur" and m["x"] + m["w"] <= 1.0001 and m["label"] == "chat"
+    assert q["joins"] == {"style": "cinema", "audio": 1.5, "user": True}
+    assert [(s.get("media"), s.get("voice")) for s in q["sfx_marks"]] == [(voz["id"], True)]
+    assert client.get(url + "/still?target=main&t=1&w=320").status_code == 200
+
+    # versões: guardar, mudar, voltar
+    v = client.post(url + "/versions", json={"name": "com intro"}).json()
+    assert v[0]["name"] == "com intro" and not v[0]["auto"]
+    d = client.request("DELETE", f"{url}/library/{intro['id']}").json()
+    assert d["removed"] == 1 and len(client.get(url).json()["timeline"]) == 2
+    r = client.post(f"{url}/versions/{v[0]['id']}/restore").json()
+    assert len(r["timeline"]) == 2 and r["joins"]["style"] == "cinema"          # a intro foi apagada: não volta
+    names = [x["name"] for x in client.get(url + "/versions").json()]
+    assert "Antes de voltar uma versão" in names and "com intro" in names
+    client.post(url + "/autoedit", json={"mode": "cs2", "duration": 20, "shorts_count": 1})
+    q = client.get(url).json()
+    assert q["joins"]["style"] == "cinema"                                       # escolha à mão continua
+    assert client.get(url + "/versions").json()[0]["name"] == "Antes de refazer a pré-edição"
+    assert client.request("DELETE", f"{url}/versions/{v[0]['id']}").status_code == 200
+
+    # Claude simulado: frase que o entendedor local não conhece
+    st = client.get("/api/ai").json()
+    assert st["available"] is False and st["code"] in ("credentials", "sdk")
+    assert client.put("/api/ai", json={"key": "abc"}).status_code == 400
+    assert client.put("/api/ai", json={"mode": "always"}).json()["mode"] == "always"
+    assert client.put("/api/ai", json={"mode": "auto"}).json()["mode"] == "auto"
+    monkeypatch.setattr(ai, "available", lambda: True)
+    seen = {}
+
+    def fake(text, p, ctx, hint=None, note=""):
+        seen.update(text=text, log=len(p.get("command_log") or []))
+        return "Vou suavizar tudo.", [{"op": "joins", "param": "suave"}], ["replay do melhor lance"]
+    monkeypatch.setattr(ai, "interpret", fake)
+    r = client.post(url + "/command", json={"text": "queria um clima de abertura de campeonato"}).json()
+    assert r["engine"] == "claude" and r["reply"] == "Vou suavizar tudo." and r["suggestions"] == ["replay do melhor lance"]
+    assert r["project"]["joins"]["style"] == "suave"
+    r = client.post(url + "/command", json={"text": "mais contraste"}).json()
+    assert r["engine"] == "local"                                                # entendido na hora
+    monkeypatch.setattr(ai, "interpret", lambda *a, **k: (_ for _ in ()).throw(ai.AIUnavailable("sem conexão")))
+    r = client.post(url + "/command", json={"text": "mais contraste e abacaxi voador"}).json()
+    assert r["engine"] == "local" and r["done"] and "sem conexão" in r["note"]
+    assert [h["engine"] for h in client.get(url).json()["command_log"]] == ["claude", "local", "local"]
+    client.delete(url)

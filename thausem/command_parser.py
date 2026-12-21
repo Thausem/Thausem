@@ -332,6 +332,7 @@ cinematografico dinamico dinamica calmo calma profissional retro vintage sombrio
 estourado estourada apagado apagada lavado lavada saturado saturada chiado ruido abafando abafada sincroniza
 batida ritmo inscreva preto branco metade dobro automatica original vibrante neutra suave compressor narracao
 emocionante frenetico minimalista caprichado enrolado enrolada monotono tedioso ficou estilo
+emenda emendas brusco bruscos chicote replay esconde esconder minimapa espelha espelhar versao persiana cortina
 """.split()
 _FIX_SET = set(FIX_WORDS)
 
@@ -749,26 +750,85 @@ def r_sfx(c: Clause, ctx: dict) -> list[dict] | None:
     return [op]
 
 
+def _base(s: str) -> dict:
+    scope, plat = scope_of(s)
+    return {**({"scope": scope} if scope else {}), **({"platform": plat} if plat else {})}
+
+
+def r_joins(c: Clause, ctx: dict) -> list[dict] | None:
+    """Emendas do vídeo todo: "cortes mais suaves", "os cortes estão bruscos", "emendas dinâmicas"."""
+    s = c.n
+    cuts = has(r"\b(emendas?|cortes?|passagens?|passagem|trocas? de cena|juncoes|juncao|transic\w*)\b", s)
+    if not cuts or where_of(s)[0] in ("cursor", "index") or has(r"\b(verticais curtos)\b", s):
+        return None
+    base = _base(s)
+    if base.get("scope") == "shorts" and not base.get("platform") and not has(r"\b(verticais|vertical|curtos)\b", s):
+        base = {}           # "suaviza os cortes": os pontos de corte, não os vídeos verticais
+    if has(r"\bemendas?\b", s) and (has(r"\bsec[ao]s?\b", s) or action_of(s) == "off"):
+        return [{"op": "joins", "param": "seco", **base}]
+    if has(r"\b(emendas?|passagens?|transic\w*|cortes?)\b", s) and has(r"\b(de cinema|cinematografic\w*|cinema)\b", s):
+        return [{"op": "joins", "param": "cinema", **base}]
+    if has(r"\b(emendas?|passagens?|transic\w*)\b", s) and has(r"\b(dinamic\w*|variad\w*|agitad\w*|de montagem|animad\w*)\b", s):
+        return [{"op": "joins", "param": "dinamico", **base}]
+    if has(r"\b(suav\w*|macia?s?|sutil|sutis|natura(?:l|is)|flui\w*|brusc[oa]s?|abrupt[oa]s?|dur[oa]s?|sec[oa]s demais|"
+           r"muito sec[oa]s?|sec[oa]s? demais|repentin[oa]s?|estranh[oa]s?|feios?)\b", s) or (_complaint(s) and has(r"\bsem (?:transic|suavi)\w*", s)):
+        return [{"op": "joins", "param": "suave", **base}]
+    if has(r"\bemendas?\b", s) and has(rf"{ON}|{VERB}", s):
+        return [{"op": "joins", "param": "suave", **base}]
+    return None
+
+
+TRANS_NAMES = [   # nomes que só podem ser transição; os outros precisam de "transição" ou "entre os clipes"
+    ("whip", r"\b(chicote|chicotada|whip\w*|virada (?:rapida )?de camera)\b", False),
+    ("glitch", r"\b(glitch\w*|interferencia|falha digital)\b", False),
+    ("wipe_right", r"\bcortina\b.*\bdireita\b", False),
+    ("wipe_left", r"\b(cortina\w*|wipe\w*|varredura)\b", False),
+    ("slices", r"\b(persianas?|fatias?|listras)\b", False),
+    ("push_right", r"\b(empurr\w*|desliz\w*|push|slide)\b.*\bdireita\b", True),
+    ("push_up", r"\b(empurr\w*|desliz\w*|push|slide)\b.*\bcima\b", True),
+    ("push_down", r"\b(empurr\w*|desliz\w*|push|slide)\b.*\bbaixo\b", True),
+    ("push_left", r"\b(empurr\w*|desliz\w*|push|slide)\b", True),
+    ("clock", r"\b(relogio|ponteiro)\b", True),
+    ("circle", r"\b(circulo|circular|iris|redonda)\b", True),
+    ("diagonal", r"\bdiagonal\b", True),
+    ("pixel", r"\b(pixel\w*|blocos)\b", True),
+    ("blur", r"\b(desfoc\w*|desfoque|blur|borrad[oa]|borrao)\b", True),
+    ("zoom", r"\bzoom\b", True),
+]
+BETWEEN = r"\b(transic\w*|entre (?:os |cada )?(?:cortes?|clipes?|cenas?|lances?|trechos?|partes)|nas trocas|nas emendas|em cada corte)\b"
+
+
 def r_transition(c: Clause, ctx: dict) -> list[dict] | None:
     s = c.n
+    named = next((k for k, pat, need in TRANS_NAMES if has(pat, s) and (not need or has(BETWEEN, s))), None)
+    if named in ("wipe_left", "slices") and has(r"\b(som|audio|musica)\b", s):
+        named = None
     opening = has(r"\b(comeca\w*|comecar|abre|abrir|inicia\w*)\b.*\b(escur\w*|do preto|no preto|com fade|preto)\b", s)
-    if not opening and not has(r"\b(transic\w*|flash|flashes|escurec\w*|fade|fades|dissolv\w*|crossfade|corte seco|"
-                               r"cortes secos|fundid\w*|fusao|mistura entre|tela preta|fundo preto|branco rapido)\b", s):
+    if not opening and not named and not has(
+            r"\b(transic\w*|flash|flashes|escurec\w*|fade|fades|dissolv\w*|crossfade|corte seco|"
+            r"cortes secos|fundid\w*|fusao|mistura entre|tela preta|fundo preto|branco rapido)\b", s):
         return None
     act = action_of(s)
     scope, plat = scope_of(s)
     where, idx = where_of(s)
     base: dict = {}
+    if scope == "shorts" and not plat and not has(r"\b(verticais|vertical|curtos)\b", s):
+        scope = None           # "flash nos cortes": nos pontos de corte
     if scope:
         base["scope"] = scope
     if plat:
         base["platform"] = plat
-    end_words = has(r"\b(no final|no fim|termina\w*|acabar|encerr\w*|saida)\b", s)
+    if named is None and has(r"\btransic\w*\b", s) and has(r"\b(mais|menos|muito)\s+(lent|long|demorad|rapid|curt)\w*", s):
+        longer = has(r"\b(mais (?:lent|long|demorad)|muito (?:rapid|curt)|menos rapid)\w*", s)
+        return [{"op": "transition", "action": "inc" if longer else "dec", **base}]
+    end_words = has(r"\b(n?o final|n?o fim|termina\w*|acabar|encerr\w*|saida)\b", s)
     if has(r"\b(fade|escurec\w*|tela preta)\b", s) and end_words and not has(r"\btransic\w*\b", s):
         return [{"op": "end_fade", "action": "off" if act == "off" else "on", "value": c.secs}]
     if opening or (has(r"\b(no comeco|no inicio|na abertura)\b", s) and has(r"\b(fade|escur|preto)\w*", s)):
         return [{"op": "transition", "param": "black", "where": "start", "value": c.secs, **base}]
-    if has(r"\bflash\w*\b|\bbranco rapido\b", s):
+    if named:
+        kind = named
+    elif has(r"\bflash\w*\b|\bbranco rapido\b", s):
         kind = "flash"
     elif has(r"\b(dissolv\w*|crossfade|fundid\w*|fusao|mistura)\b", s):
         kind = "dissolve"
@@ -778,9 +838,7 @@ def r_transition(c: Clause, ctx: dict) -> list[dict] | None:
         kind = "cut"
     else:
         kind = None
-    if act == "off" and kind in (None,):
-        kind = "cut"
-    if act == "off" and kind not in ("cut", None):
+    if act == "off" and not (kind == "cut" or has(r"\bcorte seco\b", s)):
         kind = "cut"
     op = {"op": "transition", "param": kind, "value": c.secs if c.secs and c.secs <= 2 else None, **base}
     if where in ("cursor", "index", "start", "end", "kills", "best"):
@@ -788,6 +846,119 @@ def r_transition(c: Clause, ctx: dict) -> list[dict] | None:
         if idx:
             op["index"] = idx
     return [op]
+
+
+def r_replay(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if not has(r"\b(replays?|repriza?|repet[ei]\w* (?:o |a |esse |esta |essa )?(?:lance|jogada|abate|kill|ace|clutch))\b", s):
+        return None
+    where, idx = where_of(s)
+    if where is None and has(r"\blance|jogada\b", s) and has(r"\bmelhor\w*\b", s):
+        where = "best"
+    op: dict = {"op": "replay", **_base(s)}
+    sp = _speed_val(s)
+    if sp and sp < 1:
+        op["value"] = sp
+    if where in ("cursor", "index", "best", "kills"):
+        op["where"] = where
+        if idx:
+            op["index"] = idx
+    return [op]
+
+
+HIDE_V = r"\b(escond\w*|tamp\w*|borr\w*|desfoc\w*|censur\w*|cobr\w*|pixeli[zs]\w*|ocult\w*|blur|tarj\w*)\b"
+HIDE_W = [("minimap", r"\b(mini ?mapa|minimap|mapa|radar)\b"), ("killfeed", r"\b(kill ?feed|feed de abates|placar de abates)\b"),
+          ("chat", r"\b(chat|bate papo|conversa|mensagens?)\b"),
+          ("area", r"\b(nicks?|nickname|meu nome|nomes?|area|parte da tela|notificac\w*|canto da tela|pedaco da tela|discord)\b")]
+
+
+def r_hide(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    area = next((k for k, pat in HIDE_W if has(pat, s)), None)
+    if area is None or has(r"\b(logo|texto|titulo|legenda)\b", s):
+        return None
+    show = has(r"\b(mostra\w*|volta\w* (?:a mostrar|com)|desescond\w*|aparec\w*)\b", s) or \
+        (has(r"\b(tira|tire|remov\w*)\b", s) and has(r"\b(desfoque|blur|tarja|borrao|mascara)\b", s))
+    if show:
+        return [{"op": "hide", "param": area, "action": "off"}]
+    if not has(HIDE_V, s) and not (area != "area" and has(r"\b(tira|tire|tirar|remov\w*|some com|sem)\b", s)):
+        return None
+    kind = "pixel" if has(r"\bpixeli[zs]\w*\b", s) else "black" if has(r"\b(tamp\w*|tarj\w*|pret[oa]|cobr\w*)\b", s) else "blur"
+    return [{"op": "hide", "param": area, "text": kind}]
+
+
+def r_clip_look(c: Clause, ctx: dict) -> list[dict] | None:
+    """Cor só de um clipe ("esse clipe preto e branco", "clareia o segundo clipe") e espelhar."""
+    s = c.n
+    where, idx = where_of(s)
+    one = where in ("cursor", "index") and has(rf"\b{CLIP_W}\b", s) or has(r"\b(so|somente|apenas) (?:n?ess[ea]|n?est[ea])\b", s)
+    mirror = has(r"\b(espelh\w*|invert\w* (?:a imagem|na horizontal|horizontal\w*))\b", s)
+    if not one and not mirror:
+        return None
+    base = _base(s)
+    if one:
+        base["where"] = where or "cursor"
+        if idx:
+            base["index"] = idx
+    act = action_of(s)
+    if mirror:
+        return [{"op": "clip_look", "param": "flip", **({"action": "off"} if act == "off" else {}),
+                 **({"where": "all"} if not one else {}), **base}]
+    if has(r"\bpreto e branco\b", s):
+        return [{"op": "clip_look", "param": "bw", **({"action": "off"} if act == "off" else {}), **base}]
+    if has(r"\b(cor|cores|imagem) (?:original|normal)\b|\bvolta\w* a cor\b", s):
+        return [{"op": "clip_look", "param": "reset", **base}]
+    v = intensity(s)
+    if has(r"\b(clar\w*|ilumin\w*|brilho|escur\w*|luz)\b", s):
+        dark = has(r"\bescur\w*\b", s)
+        up = not dark if not (_complaint(s) or act == "dec") else dark
+        return [{"op": "clip_look", "param": "bright", "action": "inc" if up else "dec", "value": v, **base}]
+    if has(r"\bcontraste\b", s):
+        return [{"op": "clip_look", "param": "contrast", "action": "dec" if act in ("dec", "off") else "inc", "value": v, **base}]
+    if has(r"\b(saturac\w*|cor|cores|colorid[oa]|viv[oa]s?)\b", s):
+        return [{"op": "clip_look", "param": "sat", "action": "dec" if act in ("dec", "off") else "inc", "value": v, **base}]
+    return None
+
+
+def r_clip_fade(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if not has(r"\b(som|audio|volume)\b", s) or not has(r"\b(aos poucos|gradual\w*|suavemente|fade|devagarinho)\b", s):
+        return None
+    where, idx = where_of(s)
+    if where not in ("cursor", "index") and not has(rf"\b{CLIP_W}\b", s):
+        return None
+    ins = has(r"\b(entr\w*|comec\w*|inicio|sobe|subir)\b", s)
+    outs = has(r"\b(sai\w*|termin\w*|final|fim|some|sumir|abaix\w*|acab\w*)\b", s)
+    op: dict = {"op": "clip_fade", "param": "in" if ins and not outs else "out" if outs and not ins else "both", **_base(s)}
+    if c.secs and c.secs <= 10:
+        op["value"] = c.secs
+    if action_of(s) == "off":
+        op["action"] = "off"
+    if where in ("cursor", "index"):
+        op["where"] = where
+        if idx:
+            op["index"] = idx
+    return [op]
+
+
+def r_trim(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if c.times:
+        return None
+    if has(r"\b(apar\w*|corta\w*|tira\w*)\b.*\b(comeco|inicio|antes)\b.*\b(clipe|trecho|cursor|aqui|daqui)\b|"
+           r"\b(clipe|trecho) (?:comeca|deve comecar) (?:aqui|no cursor)\b|\bcomeca (?:o clipe )?(?:aqui|daqui)\b", s):
+        return [{"op": "trim", "param": "start"}]
+    if has(r"\b(apar\w*|corta\w*|tira\w*)\b.*\b(final|fim|resto|depois)\b.*\b(clipe|trecho|cursor|aqui|daqui)\b|"
+           r"\b(clipe|trecho) (?:termina|acaba|deve terminar) (?:aqui|no cursor)\b|\btermina (?:o clipe )?aqui\b", s):
+        return [{"op": "trim", "param": "end"}]
+    return None
+
+
+def r_version(c: Clause, ctx: dict) -> list[dict] | None:
+    s = c.n
+    if not has(r"\b(salv\w*|guard\w*|cri\w*|faz|faca)\b", s) or not has(r"\b(versao|backup|copia de seguranca|ponto de restauracao)\b", s):
+        return None
+    return [{"op": "save_version", "text": c.quotes[0] if c.quotes else None}]
 
 
 def r_slowmo(c: Clause, ctx: dict) -> list[dict] | None:
@@ -1166,6 +1337,8 @@ def r_hook(c: Clause, ctx: dict) -> list[dict] | None:
 
 def r_layout(c: Clause, ctx: dict) -> list[dict] | None:
     s = c.n
+    if has(r"\b(transic\w*|entre os (?:clipes|cortes|lances))\b", s):
+        return None
     if has(r"\b(facecam|webcam|camera em cima|minha camera|tela dividida|dividir a tela|split)\b", s):
         lay = "split"
     elif has(r"\b(desfoc\w*|blur|borrad[oa]|fundo desfoc\w*|inteiro com fundo)\b", s):
@@ -1319,8 +1492,9 @@ def r_duration(c: Clause, ctx: dict) -> list[dict] | None:
     return [{"op": "duration", "action": "set", "value": secs, **base}]
 
 
-RULES = [r_undo, r_problem, r_pace, r_style, r_captions, r_mode, r_logo, r_layout, r_hook, r_text, r_sfx, r_transition, r_freeze, r_slowmo,
-         r_zoom, r_clip_audio, r_cut, r_split, r_speed, r_audio, r_color, r_export, r_shorts, r_duration]
+RULES = [r_undo, r_version, r_hide, r_replay, r_joins, r_clip_look, r_clip_fade, r_problem, r_pace, r_style, r_captions,
+         r_mode, r_logo, r_layout, r_hook, r_text, r_sfx, r_transition, r_freeze, r_slowmo, r_zoom, r_clip_audio, r_trim,
+         r_cut, r_split, r_speed, r_audio, r_color, r_export, r_shorts, r_duration]
 
 
 # ---------------------------------------------------------------------------
@@ -1335,6 +1509,7 @@ class Parsed:
     hints: list[str] = field(default_factory=list)
     fixes: list[tuple[str, str]] = field(default_factory=list)     # (escrito, entendido como)
     sources: list[str] = field(default_factory=list)                # trecho escrito de cada operação
+    words: int = 0
 
     @property
     def complete(self) -> bool:
@@ -1405,11 +1580,11 @@ def parse(text: str, ctx: dict | None = None, extra_rules: list | None = None) -
     # dois pedidos de modo no mesmo comando: vale o último
     modes = [i for i, o in enumerate(ops) if o["op"] == "mode"]
     keep = [i for i, o in enumerate(ops) if o["op"] != "mode" or i == modes[-1]]
-    return Parsed([ops[i] for i in keep], unknown, len(parts), hints, fixes, [sources[i] for i in keep])
+    return Parsed([ops[i] for i in keep], unknown, len(parts), hints, fixes, [sources[i] for i in keep], len(raw.split()))
 
 
 GLOBAL_OPS = {"undo", "redo", "mode", "color", "color_preset", "audio", "export_settings", "end_screen", "end_fade",
-              "burn_captions", "logo", "shorts_regen"}
+              "burn_captions", "logo", "shorts_regen", "hide", "save_version"}
 
 
 def _parse_clause(n: str, raw: str, quotes: list[str], ctx: dict) -> list[dict] | None:
@@ -1433,7 +1608,11 @@ EXAMPLES = [
     "deixa com 8 minutos", "mais curto", "mais longo", "o meio tá arrastado", "tira as partes paradas",
     "tá muito corrido", "demora pra começar",
     "câmera lenta nos abates", "zoom nos abates", "congela o melhor lance", "acelera esse trecho 1.5x",
-    "tira a câmera lenta", "flash entre os cortes", "dissolve no começo", "corte seco em tudo", "escurece o final",
+    "tira a câmera lenta", "flash entre os cortes", "dissolve no começo",
+    "emendas mais suaves", "emendas dinâmicas", "transição de chicote entre os clipes", "glitch entre os cortes",
+    "transição de zoom", "replay do melhor lance", "esconde o chat", "pixeliza o minimapa", "esse clipe preto e branco",
+    "clareia esse clipe", "espelha esse clipe", "o som desse clipe entra aos poucos", "começa o clipe aqui",
+    "termina o clipe aqui", "salva uma versão", "corte seco em tudo", "escurece o final",
     'coloca o texto "QUE JOGADA" no começo', "gancho: ACE NO ÚLTIMO ROUND", "inscreva-se no final", "tira os textos",
     "whoosh nos cortes", "impacto nos abates", "tira os efeitos sonoros",
     "legenda em português", "tira a legenda", "grava a legenda no vídeo",

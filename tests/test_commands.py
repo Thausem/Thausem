@@ -1,4 +1,4 @@
-"""Comandos em português: o entendedor local, as operações no projeto e a IA opcional (simulada)."""
+"""Comandos em português: o entendedor local, as operações no projeto e o Claude (simulado)."""
 
 from __future__ import annotations
 
@@ -180,7 +180,7 @@ def test_invalid_ops_are_dropped():
 
 
 # ---------------------------------------------------------------------------
-# IA opcional (cliente simulado: nada sai da máquina)
+# Claude (cliente simulado: nada sai da máquina)
 # ---------------------------------------------------------------------------
 
 class FakeMessages:
@@ -206,14 +206,18 @@ def fake_ai(monkeypatch):
     return install
 
 
+NULLS = dict.fromkeys(("scope", "platform", "where", "param", "action", "value", "value2", "index", "text"))
+
+
 def test_ai_returns_clean_ops(fake_ai):
-    nulls = dict.fromkeys(("scope", "platform", "where", "param", "action", "value", "value2", "index", "text"))
-    msgs = fake_ai({"reply": "Vou deixar mais vibrante.", "ops": [
-        {**nulls, "op": "color", "param": "vibrance", "action": "inc"},
-        {**nulls, "op": "inventada"},
+    msgs = fake_ai({"reply": "Vou deixar mais vibrante.", "suggestions": ["emendas mais suaves", "", 3], "ops": [
+        {**NULLS, "op": "color", "param": "vibrance", "action": "inc"},
+        {**NULLS, "op": "inventada"},
     ]})
-    reply, ops = ai.interpret("deixa mais vibrante tipo filme", _project(), C.Ctx())
-    assert reply == "Vou deixar mais vibrante."
+    p = _project()
+    p["command_log"] = [{"text": "mais contraste", "reply": "Cor: contraste ↑", "engine": "local"}]
+    reply, ops, sug = ai.interpret("deixa mais vibrante tipo filme", p, C.Ctx())
+    assert reply == "Vou deixar mais vibrante." and sug == ["emendas mais suaves"]
     assert ops == [{"op": "color", "param": "vibrance", "action": "inc"}]
     kw = msgs.calls[0]
     assert kw["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in kw["betas"]
@@ -222,32 +226,102 @@ def test_ai_returns_clean_ops(fake_ai):
     sent = json.loads(kw["messages"][0]["content"])
     assert sent["command"] == "deixa mais vibrante tipo filme"
     assert [c["n"] for c in sent["project"]["sequences"][0]["clips"]] == [1, 2, 3]
+    assert sent["history"] == [{"command": "mais contraste", "reply": "Cor: contraste ↑"}]
 
 
 def test_ai_refusal_gives_no_ops(fake_ai):
-    fake_ai({"reply": "", "ops": []}, stop="refusal")
-    reply, ops = ai.interpret("qualquer coisa", _project(), C.Ctx())
+    fake_ai({"reply": "", "ops": [], "suggestions": []}, stop="refusal")
+    reply, ops, _sug = ai.interpret("qualquer coisa", _project(), C.Ctx())
     assert ops == [] and reply
+
+
+def test_ai_falls_back_to_next_model(monkeypatch):
+    """Conta sem acesso ao modelo mais novo: usa o seguinte e lembra disso."""
+    anthropic = pytest.importorskip("anthropic")
+    import httpx
+    used = []
+
+    class Msgs(FakeMessages):
+        def create(self, **kw):
+            used.append(kw["model"])
+            if kw["model"] == "novo":
+                req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+                raise anthropic.NotFoundError("model: novo", response=httpx.Response(404, request=req), body=None)
+            return super().create(**kw)
+    msgs = Msgs({"reply": "ok", "ops": [], "suggestions": []})
+    monkeypatch.setattr(ai, "MODELS", ["novo", "anterior"])
+    monkeypatch.setattr(ai, "_model_i", 0)
+    monkeypatch.setattr(ai, "_get_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=msgs)))
+    monkeypatch.setattr(ai, "status", lambda: {"available": True, "reason": ""})
+    assert ai.interpret("oi", _project(), C.Ctx())[0] == "ok"
+    ai.interpret("oi", _project(), C.Ctx())
+    assert used == ["novo", "anterior", "anterior"]
 
 
 def test_ai_schema_matches_ops():
     props = ai.OP_SCHEMA["properties"]
     assert set(props["op"]["enum"]) == set(C.OPS)
     assert set(ai.OP_SCHEMA["required"]) == set(props)
-    assert all(k in ai.SYSTEM for k in ("cut_range", "captions", "slowmo"))
+    assert all(k in ai.SYSTEM for k in ("cut_range", "captions", "slowmo", "joins", "whip", "dinamico"))
 
 
-def test_ai_off_without_credentials(monkeypatch, tmp_path):
-    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+def test_ai_status_and_modes(monkeypatch, tmp_path):
+    for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "THAUSEM_AI"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path / "vazio"))
-    monkeypatch.delenv("THAUSEM_AI", raising=False)
-    assert "desligada" in ai.status()["reason"]           # padrão: sem IA
-    monkeypatch.setenv("THAUSEM_AI", "on")
-    st = ai.status()
-    assert st["available"] is False and st["reason"] and "desligada" not in st["reason"]
-    monkeypatch.setenv("THAUSEM_AI", "off")
-    assert "desligada" in ai.status()["reason"]
+    monkeypatch.setattr(ai, "_sdk", lambda: SimpleNamespace())
+    before = ai._store
+    ai.configure(tmp_path / "claude.json")
+    try:
+        assert ai.status()["code"] == "credentials"           # sem conta: o entendedor local segue sozinho
+        assert not ai.wants(parse("faz um negócio diferente"))
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+        st = ai.status()
+        assert st["available"] and st["source"] == "env" and st["mode"] == "auto"
+        assert not ai.wants(parse("mais contraste"))          # entendido por completo: na hora, sem Claude
+        assert ai.wants(parse("deixa com um clima de final de campeonato"))
+        assert ai.wants(parse("mais contraste e menos saturação e zoom nos abates e a música mais baixa"))
+        ai.set_mode("always")
+        assert ai.wants(parse("mais contraste")) and not ai.wants(parse("desfaz"))
+        ai.set_mode("local")
+        assert not ai.wants(parse("deixa com um clima de final de campeonato"))
+        assert ai.wants(parse("mais contraste"), "always") and not ai.wants(parse("abacaxi"), "off")
+        monkeypatch.setenv("THAUSEM_AI", "off")
+        assert ai.status()["code"] == "off"
+    finally:
+        ai.configure(before)
+
+
+def test_ai_key_is_checked_and_never_returned(monkeypatch, tmp_path):
+    anthropic = pytest.importorskip("anthropic")
+    import httpx
+    good = "sk-ant-api03-" + "a" * 40
+
+    class Models:
+        def __init__(self, key):
+            self.key = key
+
+        def retrieve(self, _model):
+            if self.key != good:
+                req = httpx.Request("GET", "https://api.anthropic.com/v1/models/x")
+                raise anthropic.AuthenticationError("invalid x-api-key", response=httpx.Response(401, request=req), body=None)
+    monkeypatch.setattr(ai, "_new_client", lambda key=None: SimpleNamespace(models=Models(key)))
+    before = ai._store
+    ai.configure(tmp_path / "ws" / "claude.json")
+    try:
+        for bad in ("", "abc", "sk-ant-curta", "sk-ant-api03-" + "b" * 40):
+            with pytest.raises(ai.KeyRejected):
+                ai.set_key(bad)
+        assert not (tmp_path / "ws" / "claude.json").exists()
+        ai.set_key("  " + good + "\n")
+        f = tmp_path / "ws" / "claude.json"
+        assert json.loads(f.read_text())["api_key"] == good and (f.stat().st_mode & 0o077) == 0
+        st = ai.status()
+        assert st["available"] and st["source"] == "key" and good not in json.dumps(st)
+        ai.forget_key()
+        assert "api_key" not in json.loads(f.read_text())
+    finally:
+        ai.configure(before)
 
 
 README_EXAMPLES = [
@@ -264,6 +338,10 @@ README_EXAMPLES = [
     "o som tá estourando", "o final ficou seco", "não dá pra ver o abate", "o meio tá arrastado",
     "demora pra começar", "tira as partes paradas", "tá muito corrido", "estilo trailer", "deixa mais dinâmico",
     "sem firula", "deixa profissional", "pra viralizar", "estilo retrô", "clima sombrio", "estilo meme",
+    "emendas mais suaves", "os cortes estão muito bruscos", "emendas dinâmicas", "transição de chicote entre os clipes",
+    "glitch entre os cortes", "transições mais lentas", "replay do melhor lance", "esconde o chat", "pixeliza meu nick",
+    "esse clipe preto e branco", "clareia esse clipe", "espelha esse clipe", "o som desse clipe entra aos poucos",
+    "começa o clipe aqui", "termina o clipe aqui", "salva uma versão",
 ]
 
 
@@ -397,7 +475,7 @@ def test_styles_apply_several_ops_in_one_step():
     p = _project()
     out = C.apply_ops(p, [{"op": "style", "param": "trailer"}], C.Ctx())
     assert out.done[0].startswith("Estilo trailer:")
-    assert any(c.get("transition") == "black" for c in p["timeline"])
+    assert p["joins"]["style"] == "cinema" and any(c.get("transition") == "dissolve" for c in p["timeline"])
     assert p["export"]["fade_out_video"] > 0
     assert any(m["name"] == "riser" for m in p["sfx_marks"])
     p = _project()
@@ -406,3 +484,76 @@ def test_styles_apply_several_ops_in_one_step():
     assert not any(c.get("transition") for c in p["timeline"]) and not out.failed
     out = C.apply_ops(_project(), [{"op": "style", "param": "nada"}], C.Ctx())
     assert out.failed
+
+
+# --------------------------------------------------------------- emendas, replay, esconder, clipe
+
+def _two_plays() -> dict:
+    p = _project()
+    p["timeline"] = [make_clip(0, 5, group="a"), make_clip(5, 8, group="a", kills=1, fx_t=6.0, score=2.0),
+                     make_clip(20, 26, group="b"), {**make_clip(0, 2), "media": "intro"}]
+    p["library"] = [{"id": "intro", "name": "Intro", "kind": "video", "file": "i.mp4", "duration": 4, "width": 640,
+                     "height": 360, "has_audio": True}]
+    p["kills"] = [{"t": 6.0, "own": True, "strength": 1}]
+    return p
+
+
+def test_joins_command_smooths_real_cuts_only():
+    p = _two_plays()
+    out = run(p, "os cortes estão muito bruscos")
+    assert not out.failed and p["joins"] == {"style": "suave", "audio": 0.35, "user": True}
+    assert [c.get("transition") for c in p["timeline"]] == [None, None, "dissolve", "dissolve"]
+    run(p, "transição de chicote entre os clipes")
+    assert [c.get("transition") for c in p["timeline"]] == [None, None, "whip", "whip"]
+    run(p, "transições mais lentas")
+    assert p["timeline"][2]["transition_dur"] == pytest.approx(0.45)
+    run(p, "corte seco em tudo")
+    assert not any(c.get("transition") for c in p["timeline"])
+
+
+def test_replay_goes_after_the_whole_play():
+    p = _two_plays()
+    p["texts"] = [{"id": "t", "text": "FIM", "start": 10, "end": 12}]
+    before = timeline_length(p["timeline"])
+    out = run(p, "replay do melhor lance")
+    assert not out.failed
+    r = p["timeline"][2]
+    assert r["kind"] == "replay" and r["speed"] == 0.5 and r["start"] < 6.0 < r["end"]
+    grew = timeline_length(p["timeline"]) - before
+    assert grew == pytest.approx((r["end"] - r["start"]) / 0.5)
+    t = {x["text"]: x for x in p["texts"]}
+    assert t["FIM"]["start"] == pytest.approx(10 + grew, abs=0.01)          # os textos seguintes andam junto
+    assert t["REPLAY"]["start"] >= 8
+
+
+def test_hide_clip_look_trim_and_fade():
+    p = _two_plays()
+    out = run(p, "esconde o chat e pixeliza o minimapa")
+    assert [(m["label"], m["kind"]) for m in p["masks"]] == [("chat", "blur"), ("minimap", "pixel")]
+    assert "mask" in out.client
+    run(p, "mostra o chat")
+    assert [m["label"] for m in p["masks"]] == ["minimap"]
+    ctx = C.Ctx(t=9.0)
+    C.apply_ops(p, parse("esse clipe preto e branco e espelha esse clipe").ops, ctx)
+    assert p["timeline"][2]["sat"] == 0.0 and p["timeline"][2]["flip"] == "h" and "sat" not in p["timeline"][0]
+    C.apply_ops(p, parse("o som desse clipe entra aos poucos").ops, ctx)
+    assert p["timeline"][2]["fade_in"] > 0 and "fade_out" not in p["timeline"][2]
+    C.apply_ops(p, parse("começa o clipe aqui").ops, ctx)
+    assert p["timeline"][2]["start"] == pytest.approx(21.0)
+    C.apply_ops(p, parse("termina o clipe aqui").ops, C.Ctx(t=10.0))
+    assert p["timeline"][2]["end"] == pytest.approx(23.0)
+
+
+def test_media_clips_keep_their_own_time():
+    p = _two_plays()
+    run(p, "câmera lenta nos abates")
+    run(p, "tá muito corrido")
+    m = p["timeline"][-1]
+    assert m["media"] == "intro" and (m["start"], m["end"], m["speed"]) == (0, 2, 1.0)
+
+
+def test_narration_survives_removing_effects():
+    p = _two_plays()
+    p["sfx_marks"] = [{"id": "a", "name": "pop", "t": 1, "volume": 1}, {"id": "b", "media": "voz", "voice": True, "t": 2, "volume": 1}]
+    run(p, "tira os efeitos sonoros")
+    assert [m["id"] for m in p["sfx_marks"]] == ["b"]

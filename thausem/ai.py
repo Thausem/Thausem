@@ -1,14 +1,21 @@
-"""Extra opcional e DESLIGADO por padrão: comandos livres com o Claude.
+"""Comandos livres com o Claude.
 
-O editor não precisa disto: o entendedor local (command_parser.py) cobre os
-comandos, as reclamações ("tá escuro"), os estilos e os erros de digitação sem
-internet. Só com THAUSEM_AI=on, o pacote de requirements-ai.txt instalado e uma
-credencial da Anthropic, o que o entendedor local não entender vai, com um
-resumo do projeto (duração, clipes, abates, cor, áudio; nunca o vídeo), para o
-Claude, que devolve as mesmas operações de commands.py.
+O pedido escrito vai com um resumo do projeto (duração, clipes, abates, cor,
+áudio e os últimos comandos; nunca o vídeo) e o Claude devolve as mesmas
+operações de commands.py, que o editor confere antes de aplicar.
 
-Credenciais, em ordem: `ant auth login` (perfil salvo pelo CLI da Anthropic),
-ANTHROPIC_API_KEY ou ANTHROPIC_AUTH_TOKEN.
+Modos (guardados no editor):
+    auto    comando curto que o entendedor local entende por completo roda na
+            hora, sem internet; o resto vai para o Claude (padrão)
+    always  todo comando vai para o Claude
+    local   nunca usa o Claude
+
+Sem credencial, sem internet ou se o Claude não responder, vale o entendedor
+local (command_parser.py): os comandos nunca param de funcionar.
+
+Credenciais, em ordem: a chave salva pela tela do editor, `ant auth login`
+(perfil do CLI da Anthropic), ANTHROPIC_API_KEY ou ANTHROPIC_AUTH_TOKEN.
+THAUSEM_AI=off desliga de vez.
 """
 
 from __future__ import annotations
@@ -26,18 +33,26 @@ from . import commands as C
 
 log = logging.getLogger("thausem.ai")
 
-MODEL = os.environ.get("THAUSEM_AI_MODEL", "claude-opus-5-5")
+# O primeiro que a conta aceitar; THAUSEM_AI_MODEL escolhe um fixo.
+MODELS = [os.environ["THAUSEM_AI_MODEL"]] if os.environ.get("THAUSEM_AI_MODEL") else ["claude-opus-5-6", "claude-opus-5-5"]
 EFFORT = os.environ.get("THAUSEM_AI_EFFORT", "low")
 TIMEOUT = float(os.environ.get("THAUSEM_AI_TIMEOUT", "90"))
-RETRY_AFTER = 600.0          # depois de erro de credencial/conexão, tenta de novo em 10 min
+RETRY_AFTER = 120.0          # depois de um erro de conexão, tenta de novo em 2 min
+MODES = ("auto", "always", "local")
 
 _lock = threading.Lock()
 _client = None
+_model_i = 0
 _down_until = 0.0
 _last_error = ""
+_store: pathlib.Path | None = None      # claude.json na pasta de trabalho: modo e chave
 
 
 class AIUnavailable(Exception):
+    pass
+
+
+class KeyRejected(ValueError):
     pass
 
 
@@ -47,6 +62,39 @@ def _sdk():
     except ImportError:
         return None
     return anthropic
+
+
+def configure(path: str | pathlib.Path | None) -> None:
+    """Onde guardar o modo e a chave digitada na tela (chamado pelo servidor)."""
+    global _store
+    _store = pathlib.Path(path) if path else None
+    _reset()
+
+
+def _reset() -> None:
+    global _client, _down_until, _last_error, _model_i
+    with _lock:
+        _client = None
+        _down_until, _last_error, _model_i = 0.0, "", 0
+
+
+def _settings() -> dict:
+    try:
+        d = json.loads(_store.read_text(encoding="utf-8")) if _store else {}
+    except (OSError, ValueError):
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _save_settings(d: dict) -> None:
+    if _store is None:
+        raise KeyRejected("Este servidor não tem onde guardar a chave.")
+    _store.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _store.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # só o dono do arquivo lê
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(d, f)
+    tmp.replace(_store)
 
 
 def _config_dir() -> pathlib.Path:
@@ -59,45 +107,68 @@ def _config_dir() -> pathlib.Path:
     return pathlib.Path.home() / ".config" / "anthropic"
 
 
-def _has_credentials() -> bool:
-    if any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE")):
-        return True
+def _source() -> str | None:
+    """De onde vem a credencial: key (tela), env (variável) ou login (`ant auth login`)."""
+    if _settings().get("api_key"):
+        return "key"
+    if any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")):
+        return "env"
+    if os.environ.get("ANTHROPIC_PROFILE"):
+        return "login"
     d = _config_dir()
     try:
-        return d.is_dir() and any(d.iterdir())
+        return "login" if d.is_dir() and any(d.iterdir()) else None
     except OSError:
-        return False
+        return None
 
 
 def enabled() -> bool:
-    return os.environ.get("THAUSEM_AI", "off").strip().lower() in ("on", "1", "true", "yes", "sim", "auto")
+    return os.environ.get("THAUSEM_AI", "auto").strip().lower() not in ("off", "0", "false", "no", "nao", "não")
+
+
+def mode() -> str:
+    m = _settings().get("mode")
+    return m if m in MODES else "auto"
+
+
+def set_mode(m: str) -> None:
+    if m not in MODES:
+        raise KeyRejected("Modo desconhecido.")
+    _save_settings({**_settings(), "mode": m})
 
 
 def status() -> dict:
-    """Para /api/info: se o modo IA pode ser usado e por quê não."""
+    """Para a tela: se o Claude pode ser usado, com qual credencial e por que não."""
+    out: dict = {"available": False, "reason": "", "code": "", "mode": mode(), "source": None, "model": MODELS[_model_i]}
     if not enabled():
-        return {"available": False, "reason": "desligada (padrão; THAUSEM_AI=on liga)"}
+        return {**out, "code": "off", "reason": "desligado neste servidor (THAUSEM_AI=off)"}
     if _sdk() is None:
-        return {"available": False, "reason": "biblioteca anthropic não instalada (pip install -r requirements-ai.txt)"}
-    if not _has_credentials():
-        return {"available": False, "reason": "sem credenciais: rode `ant auth login` ou defina ANTHROPIC_API_KEY"}
+        return {**out, "code": "sdk", "reason": "falta a biblioteca anthropic (pip install -r requirements.txt)"}
+    out["source"] = _source()
+    if not out["source"]:
+        return {**out, "code": "credentials", "reason": "ainda não conectado a uma conta da Anthropic"}
     if time.time() < _down_until:
-        return {"available": False, "reason": _last_error or "indisponível agora"}
-    return {"available": True, "reason": "", "model": MODEL}
+        return {**out, "code": "error", "reason": _last_error or "indisponível agora"}
+    return {**out, "available": True}
 
 
 def available() -> bool:
     return status()["available"]
 
 
+def _new_client(key: str | None = None):
+    anthropic = _sdk()
+    if anthropic is None:
+        raise AIUnavailable("biblioteca anthropic não instalada")
+    kw = {"api_key": key} if key else {}
+    return anthropic.Anthropic(timeout=TIMEOUT, max_retries=2, **kw)
+
+
 def _get_client():
     global _client
     with _lock:
         if _client is None:
-            anthropic = _sdk()
-            if anthropic is None:
-                raise AIUnavailable("biblioteca anthropic não instalada")
-            _client = anthropic.Anthropic(timeout=TIMEOUT, max_retries=2)
+            _client = _new_client(_settings().get("api_key"))
         return _client
 
 
@@ -105,6 +176,58 @@ def _mark_down(msg: str) -> None:
     global _down_until, _last_error
     _down_until = time.time() + RETRY_AFTER
     _last_error = msg
+
+
+def _check(client) -> None:
+    """Consulta de graça (dados do modelo) para saber se a credencial vale."""
+    anthropic = _sdk()
+    for m in MODELS:
+        try:
+            client.models.retrieve(m)
+            return
+        except anthropic.NotFoundError:
+            continue                    # a conta ainda não tem este modelo: tenta o próximo
+    raise KeyRejected("A chave funciona, mas a conta não tem acesso aos modelos do Claude que o editor usa.")
+
+
+def set_key(key: str) -> None:
+    """Confere a chave na Anthropic e guarda. Levanta KeyRejected com o motivo."""
+    key = (key or "").strip()
+    if not key.startswith("sk-ant-") or len(key) < 30 or any(ch.isspace() for ch in key):
+        raise KeyRejected("Isso não parece uma chave da Anthropic (ela começa com sk-ant-).")
+    anthropic = _sdk()
+    if anthropic is None:
+        raise KeyRejected("Falta a biblioteca anthropic (pip install -r requirements.txt).")
+    try:
+        _check(_new_client(key))
+    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+        raise KeyRejected("A Anthropic recusou essa chave. Confira se copiou inteira e se ela não foi apagada.") from exc
+    except anthropic.APIConnectionError as exc:
+        raise KeyRejected("Não consegui falar com a Anthropic para conferir a chave. Verifique a internet.") from exc
+    except anthropic.APIStatusError as exc:
+        raise KeyRejected(f"A Anthropic respondeu com erro {exc.status_code} ao conferir a chave.") from exc
+    _save_settings({**_settings(), "api_key": key})
+    _reset()
+
+
+def forget_key() -> None:
+    d = _settings()
+    d.pop("api_key", None)
+    _save_settings(d)
+    _reset()
+
+
+def wants(parsed, use: str | None = None) -> bool:
+    """Este comando vai para o Claude? (`parsed` = resultado do entendedor local)"""
+    m = use if use in MODES else "local" if use == "off" else mode()
+    if m == "local" or not available():
+        return False
+    if parsed.ops and all(o["op"] in ("undo", "redo") for o in parsed.ops) and parsed.complete:
+        return False
+    if m == "always":
+        return True
+    # Uma frase longa costuma ter nuance ("menos no abate do clutch") que o entendedor local perde.
+    return not parsed.complete or parsed.parts > 3 or parsed.words > 14
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +265,9 @@ RESPONSE_SCHEMA = {
     "properties": {
         "reply": {"type": "string"},
         "ops": {"type": "array", "items": OP_SCHEMA},
+        "suggestions": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["reply", "ops"],
+    "required": ["reply", "ops", "suggestions"],
     "additionalProperties": False,
 }
 
@@ -154,21 +278,29 @@ def _vocab() -> str:
     audio = ", ".join(f"{k} ({v[4]})" for k, v in C.AUDIO_PARAMS.items())
     presets = ", ".join(f"{k} ({v})" for k, v in C.COLOR_PRESETS.items())
     texts = ", ".join(f"{k} ({v['label']})" for k, v in C.TEXT_PRESETS.items())
+    trans = ", ".join(f"{k} ({v})" for k, v in C.TRANSITIONS.items())
+    joins = "; ".join(f"{k}: {v.hint}" for k, v in C.JOIN_STYLES.items())
     return "\n".join(lines) + f"""
 
 Parâmetros de cor: {color}.
 Predefinições de cor: {presets}.
 Parâmetros de áudio: {audio}.
 Modelos de texto: {texts}.
-Efeitos sonoros: {", ".join(C.SFX_NAMES)}. Transições: {", ".join(C.TRANSITIONS)}.
+Efeitos sonoros: {", ".join(C.SFX_NAMES)}. 
+Transições: {trans}.
+Estilos de emenda: {joins}
+Áreas que dá para esconder: {", ".join(f"{k} ({v[0]})" for k, v in C.HIDE_AREAS.items())}.
 Layouts verticais: {", ".join(C.LAYOUTS)}. Posições do logo: {", ".join(C.LOGO_POS)}."""
 
 
 SYSTEM = f"""Você é o assistente de edição do Thausem Editor, um editor de vídeo para gameplay de League of Legends e Counter-Strike 2 que gera um vídeo principal (YouTube) e cortes verticais (TikTok, Reels, Shorts).
 
 O usuário escreve um pedido em português (às vezes informal, com gírias de jogo). Converta o pedido em operações de edição. Responda só com o JSON pedido:
-- reply: uma frase curta em português do Brasil dizendo o que você vai fazer, ou perguntando o que falta quando o pedido não dá para entender. Não diga que já fez; o editor confirma depois.
+- reply: uma ou duas frases curtas em português do Brasil, em tom de conversa, dizendo o que você vai fazer, ou perguntando o que falta quando o pedido não dá para entender. Não diga que já fez; o editor confirma depois. Se a pessoa pedir opinião ou ajuda ("o que você melhoraria?"), responda em até quatro frases olhando o resumo do projeto, sem mudar nada, e use suggestions.
+- suggestions: de zero a três comandos prontos, curtos, que a pessoa pode clicar em seguida (por exemplo "emendas mais suaves", "replay do melhor lance"). Vazio quando não ajuda.
 - ops: a lista de operações, na ordem em que devem ser aplicadas. Use somente as operações abaixo. Deixe nulo todo campo que o pedido não define; o editor usa um padrão sensato.
+
+O campo history traz os últimos comandos e respostas: use para entender "mais um pouco", "agora no outro", "não gostei, volta" (op undo). O campo local_parser é o que um entendedor simples achou; ele erra nuances, então confira pelo texto do pedido.
 
 Campos de cada operação:
 - scope: current (o vídeo aberto no editor; padrão), main (vídeo principal), shorts (todos os cortes verticais), all (tudo).
@@ -188,6 +320,9 @@ Regras:
 - Ritmo: "o meio tá arrastado" = tighten param middle; "tira as partes paradas" = tighten param all value 2; "tá muito corrido" = tighten action dec.
 - Reclamações pedem o contrário do problema: "tá escuro" = color brightness inc; "a voz tá baixa" = audio voice_volume inc; "a música tá alta" = audio music_volume dec.
 - Para o vídeo principal ficar no padrão do YouTube use scope main; para "os cortes", "os verticais", "o tiktok" etc., use scope shorts e platform quando a rede for citada.
+- Cortes bruscos, "falta suavidade", "emendas": op joins (param suave é o normal para vídeo longo; dinamico para montagem; cinema para trailer; seco para tirar). Uma transição específica: op transition com o nome da lista; where cursor/index para um corte só.
+- Cor de um clipe só ("esse clipe tá escuro"): op clip_look. Cor do vídeo todo: op color.
+- Esconder chat, nick, minimapa: op hide.
 - Legendas em português: op captions com text "pt". "Grava a legenda no vídeo" = burn_captions on.
 - Não invente operações para o que o editor não faz (por exemplo, trocar o jogo do vídeo, baixar música, publicar nas redes). Nesse caso explique em reply e devolva ops vazia.
 - Se o pedido não for sobre editar este vídeo, explique em reply que você só edita o vídeo e devolva ops vazia.
@@ -198,7 +333,9 @@ Exemplos:
 "tira os primeiros 10 segundos" -> cut_range value 0 value2 10.
 "coloca QUE ISSO no meio da tela no 0:45" -> text_add param hype text "QUE ISSO" value2 45.
 "música mais baixa no tiktok" -> audio param music_volume action dec scope shorts platform tiktok.
-"legenda em português em tudo" -> captions text "pt" scope all."""
+"legenda em português em tudo" -> captions text "pt" scope all.
+"os cortes estão secos demais, quero algo mais fluido" -> joins param suave.
+"faz um replay do ace e esconde meu chat" -> replay where best; hide param chat text blur."""
 
 
 def _round(x: Any, nd: int = 2):
@@ -221,7 +358,7 @@ def context(p: dict, ctx: C.Ctx) -> dict:
                               "label": c.get("label") or "", "kills": c.get("kills") or 0,
                               "speed": _round(c.get("speed", 1.0)), "zoom": _round(c.get("zoom", 1.0)),
                               "freeze": bool(c.get("freeze")), "muted": bool(c.get("mute")),
-                              "transition": c.get("transition") or "cut",
+                              "transition": c.get("transition") or "cut", "media": bool(c.get("media")),
                               "selected": c.get("id") == ctx.sel})
             info["clips"] = clips
             owner = p if sq.short is None else sq.short
@@ -248,8 +385,10 @@ def context(p: dict, ctx: C.Ctx) -> dict:
     }
 
 
-def interpret(text: str, p: dict, ctx: C.Ctx, local_hint: dict | None = None) -> tuple[str, list[dict]]:
-    """Devolve (resposta, operações). Levanta AIUnavailable se não der para usar a IA agora."""
+def interpret(text: str, p: dict, ctx: C.Ctx, local_hint: dict | None = None,
+              note: str = "") -> tuple[str, list[dict], list[str]]:
+    """Devolve (resposta, operações, sugestões). Levanta AIUnavailable se não der para usar o Claude agora."""
+    global _model_i
     st = status()
     if not st["available"]:
         raise AIUnavailable(st["reason"])
@@ -258,16 +397,28 @@ def interpret(text: str, p: dict, ctx: C.Ctx, local_hint: dict | None = None) ->
     payload = {"project": context(p, ctx), "command": text}
     if local_hint:
         payload["local_parser"] = local_hint
+    if note:
+        payload["note"] = note
+    if p.get("command_log"):
+        payload["history"] = [{"command": h.get("text", ""), "reply": h.get("reply", "")[:300]} for h in p["command_log"][-5:]]
+    content = json.dumps(payload, ensure_ascii=False)
     try:
-        resp = client.beta.messages.create(
-            model=MODEL,
-            max_tokens=4000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
-        )
+        while True:
+            try:
+                resp = client.beta.messages.create(
+                    model=MODELS[_model_i],
+                    max_tokens=6000,
+                    betas=["server-side-fallback-2026-07-01"],
+                    fallbacks="default",
+                    system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
+                    messages=[{"role": "user", "content": content}],
+                    output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": RESPONSE_SCHEMA}},
+                )
+                break
+            except (anthropic.NotFoundError, anthropic.BadRequestError):
+                if _model_i + 1 >= len(MODELS):
+                    raise
+                _model_i += 1           # a conta não tem este modelo: usa o próximo daqui em diante
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
         _mark_down("credencial da Anthropic recusada")
         raise AIUnavailable("credencial da Anthropic recusada") from exc
@@ -277,22 +428,28 @@ def interpret(text: str, p: dict, ctx: C.Ctx, local_hint: dict | None = None) ->
     except anthropic.APIConnectionError as exc:
         _mark_down("sem conexão com a Anthropic")
         raise AIUnavailable("sem conexão com a Anthropic") from exc
+    except anthropic.RateLimitError as exc:
+        raise AIUnavailable("limite de uso da conta da Anthropic atingido agora") from exc
     except anthropic.APIStatusError as exc:
-        log.warning("IA recusou o pedido: %s", exc)
-        raise AIUnavailable(f"a IA não respondeu (erro {exc.status_code})") from exc
+        log.warning("O Claude recusou o pedido: %s", exc)
+        if "credit balance" in str(exc).lower():
+            _mark_down("a conta da Anthropic está sem créditos")
+            raise AIUnavailable("a conta da Anthropic está sem créditos") from exc
+        raise AIUnavailable(f"o Claude não respondeu (erro {exc.status_code})") from exc
     if resp.stop_reason == "refusal":
-        return "A IA não aceitou esse pedido. Tente descrever a edição de outro jeito.", []
+        return "O Claude não aceitou esse pedido. Tente descrever a edição de outro jeito.", [], []
     if resp.stop_reason == "max_tokens":
-        raise AIUnavailable("a resposta da IA veio incompleta")
+        raise AIUnavailable("a resposta do Claude veio incompleta")
     raw = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
     try:
         data = json.loads(raw)
     except ValueError as exc:
-        raise AIUnavailable("a IA respondeu num formato inesperado") from exc
+        raise AIUnavailable("o Claude respondeu num formato inesperado") from exc
     ops = []
     for o in data.get("ops") or []:
         if isinstance(o, dict):
             clean = C.clean_op({k: v for k, v in o.items() if v is not None})
             if clean:
                 ops.append(clean)
-    return str(data.get("reply") or "").strip()[:400], ops
+    sug = [x.strip()[:80] for x in data.get("suggestions") or [] if isinstance(x, str) and x.strip()][:3]
+    return str(data.get("reply") or "").strip()[:900], ops, sug

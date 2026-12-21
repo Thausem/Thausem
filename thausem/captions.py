@@ -201,7 +201,7 @@ def build_captions(words: list[dict], clips: list[dict], vertical: bool = True) 
 
 
 def clip_ranges(clips: list[dict]) -> list[tuple[float, float]]:
-    return [(float(c["start"]), float(c["end"])) for c in clips if c.get("enabled", True)]
+    return [(float(c["start"]), float(c["end"])) for c in clips if c.get("enabled", True) and not c.get("media")]
 
 
 def pick_track(project: dict) -> int:
