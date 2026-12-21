@@ -142,6 +142,30 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
 7. **Exportar:** fila de exportação com progresso e cancelamento. Cada arquivo
    mostra o loudness e o pico medidos.
 
+### Ferramentas de edição
+
+Depois da pré-edição, tudo pode ser ajustado à mão, no vídeo principal e em
+cada corte vertical (cada um tem os próprios textos e efeitos):
+
+| Ferramenta | Onde | O que faz |
+|---|---|---|
+| **Dividir, duplicar, apagar, reordenar** | barra de ferramentas e lista de clipes | corta no cursor (**S**), arrasta as bordas e o meio dos clipes na timeline, liga/desliga (**D**) |
+| **Velocidade e rampa** | painel do clipe | 0,1–8×, com rampa suave de entrada e saída (câmera lenta no abate) |
+| **Zoom com ponto de foco** | painel do clipe → "Ponto do zoom" | clique na prévia onde o zoom deve aproximar (a mira, o kill feed); "Tempo do zoom" faz um empurrão suave |
+| **Congelar quadro** | **F** ou ❄ Congelar | para a imagem no cursor por 0,1–10 s, com zoom lento opcional; o som do jogo pausa e a música continua |
+| **Transições** | painel do clipe | corte seco, escurecer, flash branco ou dissolver, com duração ajustável e "Transição em todos" |
+| **Volume por clipe** | painel do clipe | 0–200% ou mudo, com rampa curta para não estalar |
+| **Textos** | aba **Texto** ou **T** | modelos prontos (título, hype, legenda inferior, chamada), contorno/caixa/sombra, cor, tamanho, entrada pop/fade/deslizar; arraste o texto na prévia (gruda no centro) e a duração na faixa da sequência |
+| **Efeitos sonoros** | barra de ferramentas ou aba **Áudio** | whoosh, impacto, subida, pop e ding no cursor; o som "bate" no ponto marcado; arraste na faixa da sequência |
+| **Logo / marca d'água** | aba **Texto** | PNG com transparência, canto, tamanho e opacidade; nos verticais fica fora da área dos botões do app |
+| **Cor** | aba **Cor** | exposição, contraste, saturação, temperatura, nitidez, LUT, predefinições, comparação **C** |
+| **Áudio** | aba **Áudio** | música com ducking, faixas extras, efeitos automáticos, -14 LUFS e pico ≤ -1 dBTP na exportação |
+| **Legendas** | aba **Legendas** | fala transcrita, palavra por palavra, editável |
+
+A **faixa da sequência** (acima da timeline) mostra o vídeo como vai sair:
+clipes, textos e efeitos no tempo final. Clique para ir ao ponto, arraste os
+textos e efeitos para mudar o tempo.
+
 ### Atalhos
 
 | Tecla | Ação |
@@ -151,11 +175,14 @@ Os projetos ficam em `./workspace` (mude com `THAUSEM_WORKSPACE`).
 | Home | início |
 | J / L | clipe anterior / próximo |
 | S | dividir o clipe no cursor |
+| F | congelar o quadro do cursor |
+| T | novo texto no cursor |
 | M | marcador (o momento entra sempre na pré-edição) |
 | E | quadro exato do render |
 | C (segurar) | comparar com a cor original |
 | D | ligar/desligar o clipe selecionado |
-| Delete | remover o clipe selecionado |
+| Delete | remover o clipe, texto ou efeito selecionado |
+| Esc | cancelar a escolha do ponto do zoom |
 | Ctrl+Z / Ctrl+Shift+Z (ou Ctrl+Y) | desfazer / refazer |
 | Roda do mouse na timeline | zoom (Shift: rolar) |
 | Duplo clique na timeline | novo clipe (no ruler: apaga o marcador) |
@@ -216,7 +243,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-Os 70 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
+Os 88 testes geram vídeos "tipo CS2/LoL" com abates em tempos conhecidos e
 verificam:
 - **detecção:** cada abate é detectado, com 2K/3K e no máximo 5 por round;
 - **duração:** bate com o pedido (±0,15 s) em todos os modos, inclusive perto
@@ -225,6 +252,8 @@ verificam:
 - **tela cinza do LoL:** fica de fora;
 - **render:** sai com o tamanho, a duração, BT.709, -14 LUFS e ≤ -1 dBTP
   certos;
+- **ferramentas de edição:** congelar, transições, volume por clipe, textos,
+  efeitos e logo, inclusive uma exportação com tudo junto na duração exata;
 - **gravação corrompida:** não trava a análise;
 - **API:** login, envio com retomada, edição, exportação e download.
 

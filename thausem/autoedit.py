@@ -810,6 +810,11 @@ def auto_edit(a: Analysis, mode: str, target_duration: float, fmt_key: str | Non
                 break
             budget -= over
         fit_exact(timeline, target, a.duration)
+        # Abertura (gancho) -> flash branco curto -> começo da história.
+        if timeline and timeline[0].get("kind") == "teaser":
+            nxt = next((c for c in timeline[1:] if c.get("kind") != "teaser"), None)
+            if nxt is not None:
+                nxt["transition"], nxt["transition_dur"] = "flash", 0.3
 
     if profile.regions and not kills:
         warnings.append("Nenhum abate detectado no kill feed. Se o seu HUD não está na posição padrão "

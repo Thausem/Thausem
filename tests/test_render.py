@@ -82,3 +82,56 @@ def test_cancel(project, cs2_sample, tmp_path):
         render.render(project, "main", cs2_sample, tmp_path / "c.mp4", tmp_path / "w5",
                       cache_dir=tmp_path / "cache", cancel=ev)
     assert not (tmp_path / "c.mp4").exists()
+
+
+def _mean_luma(path, t, tmp_path, name):
+    png = tmp_path / f"{name}.gray"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.3f}", "-i", str(path), "-frames:v", "1",
+                    "-vf", "scale=64:36,format=gray", "-f", "rawvideo", str(png)], check=True)
+    data = png.read_bytes()
+    return sum(data) / len(data)
+
+
+def test_editing_tools_render(project, cs2_sample, tmp_path):
+    """Transições, congelar, câmera lenta com ponto de zoom, volume, textos, efeitos e logo juntos."""
+    dur = project["source"]["duration"]
+    clips = [
+        {"start": 1.0, "end": 4.0, "transition": "black", "transition_dur": 0.6},          # abre do preto
+        {"start": 8.0, "end": 11.0, "transition": "dissolve", "transition_dur": 0.5, "speed": 0.5, "ramp": 0.15,
+         "zoom": 1.4, "zoom_x": 0.2, "zoom_y": 0.3, "volume": 0.5},
+        {"start": 11.0, "end": 11.0 + 0.05, "freeze": True, "hold": 1.2, "zoom": 1.15},
+        {"start": 11.05, "end": 13.0, "transition": "flash", "mute": True},
+        {"start": min(dur - 0.5, 20.0) - 3.0, "end": min(dur - 0.5, 20.0), "transition": "black"},
+    ]
+    logo = tmp_path / "logo.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=200x100", "-frames:v", "1",
+                    str(logo)], check=True)
+    p = {**project, "timeline": clips, "shorts": [],
+         "texts": [{"text": "ACE", "start": 0.5, "end": 3.0, "x": 0.5, "y": 0.3, "size": 0.12, "style": "box",
+                    "anim": "pop", "color": "#FFD400"}],
+         "sfx_marks": [{"name": "whoosh", "t": 3.0}, {"name": "impact", "t": 6.5, "volume": 1.5}],
+         "logo": {"file": "logo.png", "width": 200, "height": 100, "pos": "tr", "size": 0.14, "opacity": 0.9}}
+    r = render.render(p, "main", cs2_sample, tmp_path / "tools.mp4", tmp_path / "w", cache_dir=tmp_path / "cache",
+                      logo_path=logo)
+    expected = timeline_length(render.sanitize_clips(clips, dur))
+    # nenhuma transição muda a duração; o quadro congelado soma o tempo dele
+    assert expected == pytest.approx(3 + timeline_length([clips[1]]) + 1.2 + 1.95 + 3, abs=0.01)
+    v, fmt = _stream(r["path"], "video")
+    a, _ = _stream(r["path"], "audio")
+    assert r["duration"] == pytest.approx(expected, abs=0.05)
+    assert abs(float(fmt["duration"]) - expected) < 0.1
+    assert abs(float(v["duration"]) - float(a["duration"])) < 0.06
+    assert abs(r["loudness"] - (-14.0)) <= 1.0 and r["true_peak"] <= -0.9, r
+    # abre do preto e depois mostra a imagem normal
+    assert _mean_luma(r["path"], 0.0, tmp_path, "first") < 20
+    assert _mean_luma(r["path"], 2.0, tmp_path, "mid") > 25
+    # logo vermelho no canto superior direito
+    box = render.logo_box(p, None, v["width"], v["height"])
+    crop = tmp_path / "logo.rgb"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", r["path"], "-frames:v", "1", "-vf",
+                    f"crop={box['w'] - 8}:{box['h'] - 8}:{box['x'] + 4}:{box['y'] + 4},scale=8:4",
+                    "-f", "rawvideo", "-pix_fmt", "rgb24", str(crop)], check=True)
+    px = crop.read_bytes()
+    red = sum(px[0::3]) / (len(px) / 3)
+    green = sum(px[1::3]) / (len(px) / 3)
+    assert red > 150 and green < 90, (red, green)

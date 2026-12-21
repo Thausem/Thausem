@@ -36,10 +36,10 @@ editores livres como Kdenlive (via MLT), Shotcut e OpenShot.
 |---|---|---|
 | **Media** | importa e organiza | envio em partes com retomada, vídeo leve (540p) para a prévia na web, leitura de todas as faixas de áudio |
 | **Cut** | edição rápida, detecção de cenas | pré-edição automática por modo, timeline com miniaturas, forma de onda, curva de intensidade, abates e tempo morto |
-| **Edit** | trims, velocidade, retime | arrastar bordas com encaixe, dividir, reordenar, velocidade com rampa, zoom animado, desfazer/refazer |
-| **Fusion** | textos e efeitos | gancho animado, legenda palavra a palavra, contador 2K/3K/ACE, zoom de impacto |
+| **Edit** | trims, velocidade, retime, transições | arrastar bordas com encaixe, dividir, reordenar, velocidade com rampa, zoom com ponto de foco, congelar quadro, escurecer/flash/dissolver, faixa da sequência final, desfazer/refazer |
+| **Fusion** | textos e efeitos | textos livres com modelos (título, hype, legenda inferior, chamada), gancho animado, legenda palavra a palavra, contador 2K/3K/ACE, zoom de impacto, logo/marca d'água |
 | **Color** | correção primária e depois o look | correção automática (níveis, gama, contraste, saturação) + look do modo + LUT `.cube` + temperatura/tinta + nitidez na resolução final |
-| **Fairlight** | mixagem, dinâmica, loudness | faixas separadas (jogo, voz), cadeia de voz, ducking, música no tempo da batida, efeitos sonoros, -14 LUFS com pico verdadeiro ≤ -1 dBTP |
+| **Fairlight** | mixagem, dinâmica, loudness | faixas separadas (jogo, voz), volume/mudo por clipe, cadeia de voz, ducking, música no tempo da batida, efeitos sonoros automáticos e colocados à mão, -14 LUFS com pico verdadeiro ≤ -1 dBTP |
 | **Deliver** | exportação | H.264 nas especificações de upload do YouTube, verticais 1080×1920, NVENC/QSV automáticos, fila com progresso |
 | *Smart Reframe* | reenquadra 16:9 em 9:16 | recorte com posição/zoom, inteiro com fundo desfocado, ou facecam em cima; kill feed preservado no CS2 |
 
@@ -171,6 +171,27 @@ de mais.
 | Hashtags | As 3 primeiras aparecem acima do título. Mais de 15 faz o YouTube ignorar todas. Os verticais levam 3 a 5, e o Shorts leva `#shorts`. |
 | Thumbnail | 1280×720, JPG abaixo de 2 MB. Quadros candidatos perto dos melhores lances, nítidos e sem tela cinza, com texto grande. Ou o quadro atual. |
 
+### 4.6 Ferramentas manuais depois da pré-edição
+
+A pré-edição entrega um corte pronto, mas o que diferencia um vídeo bom de um
+excelente é o acabamento à mão. As ferramentas escolhidas são as que os
+editores de frag movie, montagem de LoL e cortes verticais usam o tempo todo,
+sem chegar em recursos de cinema (máscaras, keyframes livres, rastreamento):
+
+| Ferramenta | Por que importa para o algoritmo | Como funciona |
+|---|---|---|
+| **Congelar quadro** (+ zoom lento) | Segura o olho no momento do ACE/pentakill e dá o "respiro" antes do próximo lance: menos gente sai nos primeiros segundos. | Até 10 s, o som do jogo pausa e a música segue. Não muda o resto da timeline. |
+| **Zoom com ponto de foco** | No celular o HUD fica pequeno: aproximar a mira, o kill feed ou a luta deixa o lance legível no vertical. | Clique na prévia onde o zoom deve aproximar; vale também para o zoom de impacto automático. |
+| **Transições** | O padrão dos gêneros é corte seco no ritmo; flash branco marca o drop, escurecer separa partes e dissolver serve em resumos. Usadas com moderação para não cansar. | Nenhuma muda a duração do vídeo. Escurecer cobre a metade de cada lado do corte; flash começa branco; dissolver mistura a continuação do clipe anterior, imagem e som. O gancho de abertura já vem com flash. |
+| **Volume por clipe** | Tira o grito fora de hora, o alt-tab ou o lobby, sem mexer no resto da mixagem. | 0–200% ou mudo, com rampa de 12 ms para não estalar. |
+| **Textos livres** | O texto nos primeiros 3 s diz por que assistir (retenção) e a chamada no fim pede o seguir/inscrever (engajamento). | Modelos prontos, 3 estilos, 4 entradas, posição e tamanho por arrasto, sempre dentro da área segura nos verticais. Cada corte tem os próprios textos. |
+| **Efeitos sonoros à mão** | Whoosh na transição e impacto no abate dão a sensação de "edição profissional" que o público desses jogos espera. | O som é encaixado para o ponto de impacto cair no tempo marcado (o whoosh começa 0,4 s antes). |
+| **Logo / marca d'água** | Marca o canal quando o corte é repostado. | Opacidade e canto ajustáveis; nos verticais, longe dos botões e da descrição de cada app. |
+
+Tudo isso aparece na **faixa da sequência**: o vídeo no tempo final, com os
+clipes, os textos e os efeitos, para arrastar e ver o resultado sem fazer
+contas de câmera lenta ou de quadro congelado.
+
 ---
 
 ## 5. Como o editor "enxerga" o vídeo
@@ -240,7 +261,7 @@ escolhido.
 
 ## 7. Como foi verificado
 
-- **69 testes automáticos** (Python 3.12 e 3.13) com vídeos sintéticos de
+- **88 testes automáticos** (Python 3.12 e 3.13) com vídeos sintéticos de
   abates em tempos conhecidos:
   - **análise:** detecção de todos os abates; rounds 2K/3K e o limite de 5;
   - **corte:** duração exata em todos os modos e durações; faixas verticais
@@ -250,7 +271,12 @@ escolhido.
   - **render real:** 640×360 e 1080×1920, H.264 High, BT.709, duração ±0,1 s,
     -14 LUFS ±1 e pico ≤ -1 dBTP, *faststart*;
   - **API completa:** login, envio com retomada (409), edição validada,
-    exportação e download.
+    exportação e download;
+  - **ferramentas de edição:** congelar, limites de cada transição, volume por
+    clipe, emendas sem estalo, textos (estilos e animações), efeitos colocados à
+    mão, logo dentro da área segura; uma exportação com tudo junto sai com a
+    duração exata, áudio e vídeo do mesmo tamanho, abre do preto e mostra o
+    logo no canto certo.
 - **Interface no navegador (Playwright):** envio, análise, edição, cor,
   verticais, legendas, publicação e exportação, sem erros no console. No
   layout de celular também.
@@ -271,6 +297,10 @@ escolhido.
   a edição usa só áudio e movimento, e o editor avisa.
 - **Rounds e lutas por estimativa.** São inferidos pelo tempo entre abates e
   pelo tempo parado, sem ler o placar. Um round muito longo pode ser dividido.
+- **Prévia das transições e efeitos.** Na prévia, o dissolver usa o último
+  quadro do clipe anterior (no arquivo final ele usa a continuação em
+  movimento). Os efeitos sonoros colocados à mão tocam na prévia; os
+  automáticos só no arquivo exportado.
 - **Prévia de cor aproximada.** A prévia no navegador é aproximada, e a LUT não
   aparece na prévia ao vivo. Use **E** (quadro exato) para ver o resultado
   final. O Safari não aplica filtros no canvas, então lá a prévia sai sem cor.

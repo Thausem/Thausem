@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import time
 
@@ -70,6 +71,12 @@ def test_info_and_profiles(client):
     prof = {p["key"]: p for p in client.get("/api/profiles").json()["modes"]}
     assert set(prof) == {"free", "lol", "cs2"}
     assert prof["cs2"]["short_rules"]["tiktok"]["max"] <= 60
+    allp = client.get("/api/profiles").json()
+    assert set(allp["sfx"]) >= {"whoosh", "impact", "riser", "pop", "ding"}
+    assert set(allp["transition_defaults"]) == {"black", "flash", "dissolve"}
+    r = client.get("/api/sfx/whoosh")
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
+    assert client.get("/api/sfx/nada").status_code == 404
 
 
 def test_upload_rejects_bad_files(client):
@@ -139,6 +146,43 @@ def test_full_flow(client, cs2_sample):
     q2 = client.get(f"/api/projects/{pid}").json()
     assert q2["mode"] == "cs2" and q2["format"] == "fragmovie"
 
+    # ferramentas de edição: os valores passam pela validação do servidor
+    tl = q2["timeline"]
+    a = tl[0]
+    tl[0] = {**a, "transition": "dissolve", "transition_dur": 9, "volume": 5, "zoom_x": -1, "zoom_y": 0.25}
+    tl.insert(1, {"id": "frz1", "start": a["end"], "end": a["end"] + 3, "freeze": True, "hold": 99, "zoom": 1.15})
+    tl[2] = {**tl[2], "transition": "wipe", "mute": True}
+    texts = [{"text": "ACE", "start": 4, "end": 1, "x": 3, "y": 0.2, "size": 1, "color": "red", "style": "neon",
+              "anim": "slide"}, "lixo"]
+    marks = [{"name": "impact", "t": 3, "volume": 9}, {"name": "rm -rf", "t": 1}, {"name": "whoosh", "t": -5}]
+    assert client.put(f"/api/projects/{pid}", json={"timeline": tl, "texts": texts, "sfx_marks": marks,
+                                                    "logo": {"pos": "bl"}}).status_code == 200
+    q3 = client.get(f"/api/projects/{pid}").json()
+    c0, fz, c2 = q3["timeline"][:3]
+    assert c0["transition"] == "dissolve" and c0["transition_dur"] == 2 and c0["volume"] == 2 and c0["zoom_x"] == 0
+    assert fz["freeze"] and fz["hold"] == 10 and fz["end"] - fz["start"] == pytest.approx(0.05) and fz["speed"] == 1
+    assert "transition" not in c2 and c2["mute"] is True
+    [t] = q3["texts"]
+    assert (t["start"], t["end"], t["x"], t["size"], t["color"], t["style"], t["anim"]) == \
+        (1, 4, 1, 0.3, "#FFFFFF", "outline", "slide")
+    assert [(m["name"], m["t"], m["volume"]) for m in q3["sfx_marks"]] == [("whoosh", 0, 1), ("impact", 3, 2)]
+    assert q3["logo"] is None                             # sem arquivo, as opções do logo não valem nada
+    # logo: envio, ajustes, imagem para a prévia
+    png = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=300x120", "-frames:v", "1",
+                          "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True, check=True).stdout
+    assert client.post(f"/api/projects/{pid}/logo", files={"file": ("logo.exe", b"MZ", "application/octet-stream")}
+                       ).status_code == 400
+    assert client.post(f"/api/projects/{pid}/logo", files={"file": ("logo.png", b"nao e png", "image/png")}
+                       ).status_code == 400
+    lg = client.post(f"/api/projects/{pid}/logo", files={"file": ("meu logo.png", png, "image/png")}).json()["logo"]
+    assert (lg["width"], lg["height"]) == (300, 120) and lg["file"] == "logo.png"
+    client.put(f"/api/projects/{pid}", json={"logo": {"pos": "bl", "size": 9, "opacity": 0.5, "file": "../x"}})
+    lg = client.get(f"/api/projects/{pid}").json()["logo"]
+    assert (lg["pos"], lg["size"], lg["opacity"], lg["file"]) == ("bl", 0.5, 0.5, "logo.png")
+    assert client.get(f"/api/projects/{pid}/media/logo").content[:4] == b"\x89PNG"
+    r = client.get(f"/api/projects/{pid}/still", params={"t": 1, "w": 320})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
     pub = client.get(f"/api/projects/{pid}/publish").json()
     assert pub["youtube"]["titles"] and pub["shorts"]
 
@@ -157,6 +201,9 @@ def test_full_flow(client, cs2_sample):
     assert (outs[0]["width"], outs[0]["height"]) == (1280, 720)
     assert (outs[1]["width"], outs[1]["height"]) == (1080, 1920)
     assert client.get(f"/api/projects/{pid}/outputs/..%2Fproject.json").status_code in (400, 404)
+    assert client.delete(f"/api/projects/{pid}/logo").json()["ok"]
+    assert client.get(f"/api/projects/{pid}").json()["logo"] is None
+    assert client.get(f"/api/projects/{pid}/media/logo").status_code == 404
 
     assert client.delete(f"/api/projects/{pid}").json()["ok"]
     assert client.get(f"/api/projects/{pid}").status_code == 404

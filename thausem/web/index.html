@@ -106,6 +106,7 @@
   <aside class="panel">
     <nav class="tabs" id="tabs">
       <button data-tab="clips" class="on">Cortes</button>
+      <button data-tab="text">Texto</button>
       <button data-tab="color">Cor</button>
       <button data-tab="audio">Áudio</button>
       <button data-tab="shorts">Verticais</button>
@@ -114,6 +115,7 @@
       <button data-tab="export">Exportar</button>
     </nav>
     <div class="tab on" id="tab-clips"></div>
+    <div class="tab" id="tab-text"></div>
     <div class="tab" id="tab-color"></div>
     <div class="tab" id="tab-audio"></div>
     <div class="tab" id="tab-shorts"></div>
@@ -125,11 +127,25 @@
   <div class="timeline-wrap">
     <div class="tl-toolbar">
       <span class="seq-badge" id="seqBadge">Vídeo principal</span>
-      <span class="muted small hide-sm">Duplo clique: novo clipe · Arraste as bordas · M: marcador · S: dividir · Roda: zoom</span>
+      <div class="tools" id="tools">
+        <button class="tool" data-tool="split" title="Dividir o clipe no cursor (S)">✂ <span>Dividir</span></button>
+        <button class="tool" data-tool="dup" title="Duplicar o clipe selecionado">⧉ <span>Duplicar</span></button>
+        <button class="tool" data-tool="del" title="Apagar o clipe, texto ou efeito selecionado (Delete)">🗑 <span>Apagar</span></button>
+        <button class="tool" data-tool="freeze" title="Congelar o quadro do cursor (F)">❄ <span>Congelar</span></button>
+        <button class="tool" data-tool="impact" title="Câmera lenta com rampa + zoom no clipe selecionado">⚡ <span>Impacto</span></button>
+        <button class="tool" data-tool="text" title="Texto no cursor (T)">T <span>Texto</span></button>
+        <select class="tool" id="sfxQuick" title="Efeito sonoro no cursor">
+          <option value="">♪ Efeito sonoro</option>
+          <option value="whoosh">Whoosh</option><option value="impact">Impacto</option><option value="riser">Subida</option>
+          <option value="pop">Pop</option><option value="ding">Ding</option>
+        </select>
+      </div>
+      <span class="muted small hide-sm">Duplo clique: novo clipe · M: marcador · Roda: zoom</span>
       <span class="spacer"></span>
       <label class="small check"><input type="checkbox" id="snapChk" checked> Ímã</label>
       <label class="small">Zoom <input type="range" id="tlZoom" min="0" max="100" value="0"></label>
     </div>
+    <canvas id="seqbar" title="Sequência editada: clipes na ordem final, textos (roxo) e efeitos sonoros (laranja)"></canvas>
     <canvas id="timeline"></canvas>
     <input type="range" id="tlScroll" min="0" max="1000" value="0" class="tl-scroll">
   </div>

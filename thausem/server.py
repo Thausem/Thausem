@@ -15,6 +15,7 @@ import contextlib
 import json
 import re
 import shutil
+import subprocess
 import threading
 import time
 import traceback
@@ -27,14 +28,16 @@ from fastapi import Body, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, analysis, autoedit, beats, captions, media, overlay, publish, render
+from . import __version__, analysis, autoedit, beats, captions, media, overlay, publish, render, sfx
 from .config import load_settings
 from .profiles import NEUTRAL_COLOR, PLATFORMS, PROFILES, SHORT_PLATFORMS, get_profile, public_profiles
+from .retime import FREEZE_SPAN
 
 S = load_settings()
 WEB_DIR = Path(__file__).parent / "web"
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".ts", ".m2ts", ".m4v", ".wmv"}
 MUSIC_EXT = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus"}
+LOGO_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 CHUNK = 8 * 1024 * 1024
 COOKIE = "thausem_session"
 ID_RE = re.compile(r"^[a-f0-9]{8,32}$")
@@ -210,6 +213,11 @@ def music_path(pid: str, p: dict) -> Path | None:
 def lut_path(pid: str, p: dict) -> Path | None:
     f = S.projects_dir / pid / "lut" / "look.cube"
     return f if f.exists() and p.get("lut") else None
+
+
+def logo_path(pid: str, p: dict) -> Path | None:
+    f = S.projects_dir / pid / "logo" / "logo.png"
+    return f if f.exists() and (p.get("logo") or {}).get("file") else None
 
 
 def new_id() -> str:
@@ -435,7 +443,9 @@ def api_info() -> dict:
 @app.get("/api/profiles")
 def api_profiles() -> dict:
     return {"modes": public_profiles(), "platforms": PLATFORMS, "short_platforms": list(SHORT_PLATFORMS),
-            "export_defaults": render.DEFAULT_EXPORT, "neutral_color": NEUTRAL_COLOR}
+            "export_defaults": render.DEFAULT_EXPORT, "neutral_color": NEUTRAL_COLOR,
+            "sfx": {k: {"label": v[0], "lead": sfx.LEAD.get(k, 0.0)} for k, v in sfx.SOUNDS.items()},
+            "transition_defaults": render.TRANSITION_DEFAULT}
 
 
 # ---------------------------------------------------------------------------
@@ -488,7 +498,8 @@ def _create_project(name: str, opts: dict, source: dict) -> dict:
     d.mkdir(parents=True)
     p = {"id": pid, "name": (name or "Projeto")[:120], "created": time.time(), "status": "queued",
          "message": "Na fila", "options": opts, "mode": opts["mode"], "source": source, "markers": [],
-         "export": {}, "outputs": [], "thumbnails": [], "music": None, "lut": None, "subtitles": []}
+         "export": {}, "outputs": [], "thumbnails": [], "music": None, "lut": None, "subtitles": [],
+         "texts": [], "sfx_marks": [], "logo": None}
     (d / "project.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     return p
 
@@ -563,6 +574,67 @@ def _clean_clip(c: dict, duration: float) -> dict:
            "group": str(c.get("group") or new_id())[:16], "kills": int(_num(c.get("kills", 0), 0, 99, 0))}
     if c.get("fx_t") is not None:
         out["fx_t"] = round(_num(c.get("fx_t"), 0, duration, s), 3)
+    # Ferramentas de edição (só gravadas quando fogem do padrão).
+    vol = round(_num(c.get("volume", 1), 0, 2, 1), 3)
+    if vol != 1:
+        out["volume"] = vol
+    if c.get("mute"):
+        out["mute"] = True
+    if c.get("transition") in render.TRANSITION_DEFAULT:
+        out["transition"] = c["transition"]
+        out["transition_dur"] = round(_num(c.get("transition_dur"), 0.05, 2,
+                                           render.TRANSITION_DEFAULT[c["transition"]]), 3)
+    for k in ("zoom_x", "zoom_y"):
+        v = round(_num(c.get(k, 0.5), 0, 1, 0.5), 4)
+        if v != 0.5:
+            out[k] = v
+    if c.get("freeze"):
+        st = min(s, max(0.0, duration - FREEZE_SPAN))
+        out.update(freeze=True, start=round(st, 3), end=round(st + FREEZE_SPAN, 3), speed=1.0, ramp=0.0,
+                   hold=round(_num(c.get("hold", 1.0), 0.1, 10, 1.0), 3))
+    return out
+
+
+def _clean_texts(items: Any, max_t: float) -> list[dict]:
+    out = []
+    for t in (items or [])[:200]:
+        if not isinstance(t, dict):
+            continue
+        st = _num(t.get("start"), 0, max_t, 0)
+        en = _num(t.get("end"), 0, max_t, st + 2)
+        if en < st:
+            st, en = en, st
+        out.append({"id": str(t.get("id") or new_id())[:16], "text": str(t.get("text", ""))[:200],
+                    "start": round(st, 3), "end": round(max(en, st + 0.1), 3),
+                    "x": round(_num(t.get("x", 0.5), 0, 1, 0.5), 4), "y": round(_num(t.get("y", 0.5), 0, 1, 0.5), 4),
+                    "size": round(_num(t.get("size", 0.08), 0.02, 0.3, 0.08), 4),
+                    "color": t.get("color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("color", ""))) else "#FFFFFF",
+                    "box_color": t.get("box_color") if re.fullmatch(r"#[0-9a-fA-F]{6}", str(t.get("box_color", ""))) else "#000000",
+                    "style": t.get("style") if t.get("style") in overlay.TEXT_STYLES else "outline",
+                    "anim": t.get("anim") if t.get("anim") in overlay.TEXT_ANIMS else "pop"})
+    return out
+
+
+def _clean_sfx_marks(items: Any, max_t: float) -> list[dict]:
+    out = []
+    for m in (items or [])[:500]:
+        if isinstance(m, dict) and m.get("name") in sfx.SOUNDS:
+            out.append({"id": str(m.get("id") or new_id())[:16], "name": m["name"],
+                        "t": round(_num(m.get("t"), 0, max_t, 0), 3),
+                        "volume": round(_num(m.get("volume", 1), 0, 2, 1), 3)})
+    return sorted(out, key=lambda m: m["t"])
+
+
+def _clean_logo(d: dict, current: dict | None) -> dict | None:
+    if not current or not current.get("file"):
+        return current
+    out = dict(current)
+    out.update(enabled=bool(d.get("enabled", current.get("enabled", True))),
+               pos=d.get("pos") if d.get("pos") in render.LOGO_POSITIONS else current.get("pos", "tr"),
+               size=round(_num(d.get("size", current.get("size", 0.14)), 0.04, 0.5, 0.14), 4),
+               opacity=round(_num(d.get("opacity", current.get("opacity", 0.85)), 0.05, 1, 0.85), 3),
+               main=bool(d.get("main", current.get("main", True))),
+               shorts=bool(d.get("shorts", current.get("shorts", True))))
     return out
 
 
@@ -593,7 +665,8 @@ def _clean_short(s: dict, duration: float) -> dict:
            "captions": _clean_captions(s.get("captions")), "captions_enabled": bool(s.get("captions_enabled", True)),
            "callouts": bool(s.get("callouts", False)), "hud": bool(s.get("hud", False)),
            "loudness": _num(s.get("loudness", -14), -24, -8, -14), "cover_t": _num(s.get("cover_t", 0), 0, duration, 0),
-           "enabled": bool(s.get("enabled", True))}
+           "enabled": bool(s.get("enabled", True)),
+           "texts": _clean_texts(s.get("texts"), 4 * 3600), "sfx_marks": _clean_sfx_marks(s.get("sfx_marks"), 4 * 3600)}
     fc = s.get("facecam")
     if isinstance(fc, dict):
         out["facecam"] = {k: _num(fc.get(k, 0), 0, 1, 0) for k in ("x", "y", "w", "h")}
@@ -706,6 +779,12 @@ def put_project(pid: str, body: dict = Body(...)) -> dict:
             p["markers"] = sorted({round(_num(t, 0, dur, 0), 2) for t in body["markers"][:500]})
         if isinstance(body.get("subtitles"), list):
             p["subtitles"] = _clean_captions(body["subtitles"])
+        if isinstance(body.get("texts"), list):
+            p["texts"] = _clean_texts(body["texts"], 4 * 3600)
+        if isinstance(body.get("sfx_marks"), list):
+            p["sfx_marks"] = _clean_sfx_marks(body["sfx_marks"], 4 * 3600)
+        if isinstance(body.get("logo"), dict):
+            p["logo"] = _clean_logo(body["logo"], p.get("logo"))
     p = mutate(pid, fn)
     return {"ok": True, "updated": p["updated"]}
 
@@ -892,7 +971,7 @@ def still(pid: str, target: str = "main", t: float = 0.0, w: int = 960):
     with _still_sem:
         try:
             render.render_still(p, target, float(t), source_path(p), out, tmp, lut_path(pid, p),
-                                width=max(160, min(1920, int(w))))
+                                width=max(160, min(1920, int(w))), logo_path=logo_path(pid, p))
             data = out.read_bytes()
         except render.RenderError as exc:
             raise HTTPException(400, f"Não consegui gerar o quadro: {str(exc)[-300:]}")
@@ -1009,6 +1088,70 @@ def delete_lut(pid: str) -> dict:
         p.setdefault("color", {})["lut"] = False
     mutate(pid, fn)
     return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/logo")
+async def upload_logo(pid: str, file: UploadFile = File(...)) -> dict:
+    d = pdir(pid)
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in LOGO_EXT:
+        raise HTTPException(400, "Envie o logo em PNG (de preferência com fundo transparente), JPG ou WEBP.")
+    ldir = d / "logo"
+    tmp = ldir / f"upload{ext}"
+    await _save_upload(file, tmp, 20 * 1024 * 1024)
+    dst = ldir / "logo.png"
+
+    def convert() -> tuple[int, int]:
+        proc = subprocess.run([media.ffmpeg_bin(), "-y", "-v", "error", "-i", str(tmp), "-vf",
+                               "scale='min(1024,iw)':-2:flags=lanczos,format=rgba", "-frames:v", "1", str(dst)],
+                              capture_output=True, text=True, encoding="utf-8", errors="ignore")
+        if proc.returncode != 0 or not dst.exists():
+            raise ValueError(proc.stderr[-200:] or "imagem inválida")
+        out = subprocess.run([media.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                              "stream=width,height", "-of", "csv=p=0:s=x", str(dst)],
+                             capture_output=True, text=True, encoding="utf-8", errors="ignore").stdout.strip()
+        w, h = (int(x) for x in out.split("x")[:2])
+        return w, h
+    try:
+        w, h = await asyncio.to_thread(convert)
+    except (ValueError, OSError) as exc:
+        shutil.rmtree(ldir, ignore_errors=True)
+        raise HTTPException(400, f"Não consegui ler a imagem: {exc}")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    def fn(p: dict) -> None:
+        old = p.get("logo") or {}
+        p["logo"] = {"file": "logo.png", "name": Path(file.filename or "logo").name[:120], "width": w, "height": h,
+                     "enabled": True, "pos": old.get("pos", "tr"), "size": old.get("size", 0.14),
+                     "opacity": old.get("opacity", 0.85), "main": old.get("main", True),
+                     "shorts": old.get("shorts", True), "v": int(time.time())}
+    p = mutate(pid, fn)
+    return {"logo": p["logo"]}
+
+
+@app.delete("/api/projects/{pid}/logo")
+def delete_logo(pid: str) -> dict:
+    shutil.rmtree(pdir(pid) / "logo", ignore_errors=True)
+    update(pid, logo=None)
+    return {"ok": True}
+
+
+@app.get("/api/sfx/{name}")
+def sfx_file(name: str):
+    if name not in sfx.SOUNDS:
+        raise HTTPException(404)
+    return FileResponse(sfx.ensure_assets(S.cache_dir)[name], media_type="audio/wav",
+                        headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/projects/{pid}/media/logo")
+def media_logo(pid: str):
+    p = load(pid)
+    f = logo_path(pid, p)
+    if f is None:
+        raise HTTPException(404)
+    return FileResponse(f, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/projects/{pid}/beatsync")
@@ -1208,7 +1351,8 @@ def _render_job(pid: str, targets: list[str]):
 
             r = render.render(p, target, source_path(p), out_dir / fname,
                               S.cache_dir / "render" / f"{pid}_{job['id']}_{i}", cache_dir=S.cache_dir,
-                              music_path=music_path(pid, p), lut_path=lut_path(pid, p), progress=prog,
+                              music_path=music_path(pid, p), lut_path=lut_path(pid, p),
+                              logo_path=logo_path(pid, p), progress=prog,
                               cancel=cancel)
             item = {"name": fname, "target": target, "label": label, "created": time.time(),
                     "size": (out_dir / fname).stat().st_size,

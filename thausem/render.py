@@ -33,7 +33,7 @@ from typing import Callable
 from . import media, overlay, sfx
 from .analysis import region_rect
 from .profiles import NEUTRAL_COLOR, PLATFORMS, YOUTUBE_BITRATE, get_profile
-from .retime import Piece, clip_pieces, sequence, src_to_out_in_clip
+from .retime import FREEZE_SPAN, Piece, clip_pieces, freeze_hold, sequence, src_to_out_in_clip
 
 SR = 48000
 CEILING = 0.80          # teto do limitador (-1,9 dBFS com sobreamostragem): sobra para o AAC
@@ -348,26 +348,53 @@ def color_graph(g: Graph, inp: str, color: dict, lut_file: str | None, lut_mix: 
     return out
 
 
+TRANSITIONS = ("cut", "black", "flash", "dissolve")
+TRANSITION_DEFAULT = {"black": 0.4, "flash": 0.3, "dissolve": 0.5}
+
+
+def zoom_center(clip: dict) -> tuple[float, float]:
+    return (min(1.0, max(0.0, float(clip.get("zoom_x", 0.5)))),
+            min(1.0, max(0.0, float(clip.get("zoom_y", 0.5)))))
+
+
 def zoom_expr(clip: dict, offset: float) -> str:
-    """Zoom com curva suave: entra em `zoom_ease` s, segura, e sai no fim do clipe."""
+    """Zoom com curva suave: entra em `zoom_ease` s, segura, e sai no fim do clipe.
+
+    No quadro congelado o zoom só entra (empurra a câmera até o fim do quadro)."""
     Z = max(1.0, float(clip.get("zoom", 1.0)))
+    u = f"(it+{offset:.4f})"
+    if clip.get("freeze"):
+        hold = freeze_hold(clip)
+        E = max(0.05, min(hold, float(clip.get("zoom_ease", 0.0) or 0.0) or hold * 0.6))
+        return f"st(0,clip({u}/{E:.4f},0,1));1+{Z - 1:.4f}*ld(0)*ld(0)*(3-2*ld(0))"
     L = max(0.05, float(clip["end"]) - float(clip["start"]))
     E = max(0.02, min(L / 2, float(clip.get("zoom_ease", 0.12) or 0.12)))
-    u = f"(it+{offset:.4f})"
     return (f"st(0,clip({u}/{E:.4f},0,1));st(1,clip(({L:.4f}-{u})/{E:.4f},0,1));"
             f"1+{Z - 1:.4f}*ld(0)*ld(0)*(3-2*ld(0))*ld(1)*ld(1)*(3-2*ld(1))")
 
 
-def zoom_at(clip: dict, src_t: float) -> float:
+def zoompan_filter(clip: dict, W: int, H: int, rate: str) -> str:
+    cx, cy = zoom_center(clip)
+    return (f"zoompan=z='{zoom_expr(clip, 0.0)}'"
+            f":x='clip(iw*{cx:.4f}-iw/zoom/2,0,iw-iw/zoom)':y='clip(ih*{cy:.4f}-ih/zoom/2,0,ih-ih/zoom)'"
+            f":d=1:s={W}x{H}:fps={rate}")
+
+
+def zoom_at(clip: dict, src_t: float, out_t: float | None = None) -> float:
+    """Zoom num instante (origem; no quadro congelado, segundos desde o início do quadro)."""
     Z = max(1.0, float(clip.get("zoom", 1.0)))
     if Z <= 1.0:
         return 1.0
+    sm = lambda x: x * x * (3 - 2 * x)  # noqa: E731
+    if clip.get("freeze"):
+        hold = freeze_hold(clip)
+        E = max(0.05, min(hold, float(clip.get("zoom_ease", 0.0) or 0.0) or hold * 0.6))
+        return 1 + (Z - 1) * sm(min(1.0, max(0.0, (out_t or 0.0) / E)))
     L = max(0.05, float(clip["end"]) - float(clip["start"]))
     E = max(0.02, min(L / 2, float(clip.get("zoom_ease", 0.12) or 0.12)))
     u = src_t - float(clip["start"])
     a = min(1.0, max(0.0, u / E))
     b = min(1.0, max(0.0, (L - u) / E))
-    sm = lambda x: x * x * (3 - 2 * x)  # noqa: E731
     return 1 + (Z - 1) * sm(a) * sm(b)
 
 
@@ -382,11 +409,23 @@ class Seg:
     src_end: float = 0.0
     out_start: float = 0.0
     out_len: float = 0.0
-    still: bool = False          # tela final (quadro congelado)
+    kind: str = "clip"           # clip | freeze (quadro congelado) | end (tela final)
+
+    @property
+    def still(self) -> bool:
+        return self.kind != "clip"
 
     @property
     def pieces(self) -> list[Piece]:
         return [p for _c, ps in self.items for p in ps]
+
+
+def _f(v, lo: float, hi: float, default: float) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    return default if x != x else min(hi, max(lo, x))
 
 
 def sanitize_clips(clips: list[dict], duration: float) -> list[dict]:
@@ -395,19 +434,80 @@ def sanitize_clips(clips: list[dict], duration: float) -> list[dict]:
         if not c.get("enabled", True):
             continue
         s = max(0.0, min(duration, float(c.get("start", 0))))
+        common = {"volume": _f(c.get("volume", 1.0), 0.0, 2.0, 1.0), "mute": bool(c.get("mute")),
+                  "transition": c.get("transition") if c.get("transition") in TRANSITIONS else "cut",
+                  "transition_dur": _f(c.get("transition_dur", 0.0), 0.0, 2.0, 0.0),
+                  "zoom_x": _f(c.get("zoom_x", 0.5), 0.0, 1.0, 0.5), "zoom_y": _f(c.get("zoom_y", 0.5), 0.0, 1.0, 0.5),
+                  "zoom": _f(c.get("zoom", 1.0), 1.0, 3.0, 1.0),
+                  "zoom_ease": _f(c.get("zoom_ease", 0.0) or 0.0, 0.0, 5.0, 0.0)}
+        if c.get("freeze"):
+            s = min(s, max(0.0, duration - FREEZE_SPAN))
+            out.append({**c, **common, "start": s, "end": s + FREEZE_SPAN, "speed": 1.0, "ramp": 0.0,
+                        "freeze": True, "hold": freeze_hold(c)})
+            continue
         e = max(0.0, min(duration, float(c.get("end", 0))))
         if e - s < 0.04:
             continue
-        out.append({**c, "start": s, "end": e,
-                    "speed": min(8.0, max(0.1, float(c.get("speed", 1.0) or 1.0))),
-                    "ramp": min(5.0, max(0.0, float(c.get("ramp", 0.0) or 0.0))),
-                    "zoom": min(3.0, max(1.0, float(c.get("zoom", 1.0) or 1.0))),
-                    "zoom_ease": min(5.0, max(0.0, float(c.get("zoom_ease", 0.0) or 0.0)))})
+        out.append({**c, **common, "start": s, "end": e, "freeze": False,
+                    "speed": _f(c.get("speed", 1.0) or 1.0, 0.1, 8.0, 1.0),
+                    "ramp": _f(c.get("ramp", 0.0) or 0.0, 0.0, 5.0, 0.0)})
+    annotate_transitions(out)
+    for c in out:   # dissolver no fim da gravação: usa o último quadro do clipe anterior
+        tin = c.get("_tin")
+        if tin and tin["kind"] == "dissolve" and not tin["frozen"] \
+                and tin["cont_t"] + tin["d"] * tin["cont_speed"] > duration - 0.05:
+            tin.update(frozen=True, cont_t=max(0.0, min(tin["cont_t"], duration) - 0.06), cont_zoom=1.0)
     return out
+
+
+def annotate_transitions(clips: list[dict]) -> None:
+    """Transição de entrada (`_tin`) e de saída (`_tout`) de cada clipe, já limitadas.
+
+    escurecer: o clipe anterior escurece na metade do tempo e o seguinte clareia;
+    flash: o clipe seguinte começa branco e volta ao normal;
+    dissolver: o seguinte aparece por cima da continuação do anterior (a duração
+    do vídeo não muda em nenhum caso)."""
+    prev = None
+    for c, o0, o1 in sequence(clips):
+        c["_tin"] = c["_tout"] = None
+        kind = c.get("transition", "cut")
+        if kind in TRANSITION_DEFAULT:
+            d = float(c.get("transition_dur") or 0) or TRANSITION_DEFAULT[kind]
+            L = o1 - o0
+            tin: dict = {"kind": kind, "first": prev is None}
+            if prev is None:
+                tin["kind"] = "black" if kind == "dissolve" else kind
+                d = min(d, 0.8 * L)
+            elif kind == "flash":
+                d = min(d, 0.8 * L)
+            elif kind == "black":
+                d = min(d, L, prev[2] - prev[1])
+            else:
+                pc = prev[0]
+                d = min(d, 0.6 * L)
+                tin.update(cont_t=pc["start"] if pc.get("freeze") else pc["end"],
+                           cont_speed=1.0 if pc.get("freeze") else clip_pieces(pc)[-1].speed,
+                           frozen=bool(pc.get("freeze")), cont_zoom=zoom_at(pc, pc["end"], freeze_hold(pc)),
+                           cont_center=zoom_center(pc))
+            if d >= 0.04:
+                tin["d"] = d
+                c["_tin"] = tin
+                if tin["kind"] == "black" and not tin["first"]:
+                    prev[0]["_tout"] = {"kind": "black", "d": d}
+        prev = (c, o0, o1)
 
 
 def _plain(c: dict) -> bool:
     return abs(float(c.get("speed", 1.0)) - 1.0) < 1e-6 and float(c.get("zoom", 1.0)) <= 1.0
+
+
+def clip_gain(c: dict) -> float:
+    return 0.0 if c.get("mute") else float(c.get("volume", 1.0))
+
+
+def _mergeable(a: dict, b: dict) -> bool:
+    return (_plain(a) and _plain(b) and not a.get("freeze") and not b.get("freeze")
+            and not b.get("_tin") and not a.get("_tout") and abs(clip_gain(a) - clip_gain(b)) < 1e-6)
 
 
 def plan_segments(clips: list[dict], max_items: int = 24) -> list[Seg]:
@@ -417,15 +517,19 @@ def plan_segments(clips: list[dict], max_items: int = 24) -> list[Seg]:
         ps = clip_pieces(c)
         if not ps:
             continue
-        if segs and not segs[-1].still and abs(segs[-1].src_end - c["start"]) < 1e-3 \
+        if c.get("freeze"):
+            segs.append(Seg(items=[(c, ps)], src_start=c["start"], src_end=c["end"], out_start=o0,
+                            out_len=o1 - o0, kind="freeze"))
+            continue
+        if segs and segs[-1].kind == "clip" and abs(segs[-1].src_end - c["start"]) < 1e-3 \
                 and len(segs[-1].items) < max_items:
             seg = segs[-1]
         else:
             seg = Seg(src_start=c["start"], out_start=o0)
             segs.append(seg)
         last = seg.items[-1] if seg.items else None
-        if last and _plain(last[0]) and _plain(c):
-            merged = {**last[0], "end": c["end"]}
+        if last and _mergeable(last[0], c):
+            merged = {**last[0], "end": c["end"], "_tout": c.get("_tout")}
             seg.items[-1] = (merged, [Piece(merged["start"], merged["end"], 1.0)])
         else:
             seg.items.append((c, ps))
@@ -514,6 +618,7 @@ class Job:
     geo: dict | None
     total_out: float
     fade_out_video: float
+    logo: dict | None = None
 
 
 def _frame(t: float, fps: float) -> int:
@@ -537,9 +642,17 @@ def _atempo(speed: float) -> list[str]:
     return out
 
 
-def _video_base(g: Graph, job: Job, pre_rate: str) -> str:
+def _speed_audio(speed: float, pitch: bool) -> list[str]:
+    if abs(speed - 1.0) <= 1e-4:
+        return []
+    if speed < 1.0 and pitch:
+        return [f"asetrate={SR * speed:.3f}", f"aresample={SR}"]
+    return _atempo(speed)
+
+
+def _video_base(g: Graph, job: Job, pre_rate: str, src: str = "0:v") -> str:
     """Do quadro da origem até a imagem final (sem os efeitos por pedaço)."""
-    v = g.one("0:v", [f"fps={pre_rate}", *input_color_filters(job.info)], "in")
+    v = g.one(src, [f"fps={pre_rate}", *input_color_filters(job.info)], "in")
     if job.hud:
         v, hsrc = g.chain(v, "split=2", "sp", 2)
     sw, sh = job.info["width"], job.info["height"]
@@ -558,9 +671,166 @@ def _video_base(g: Graph, job: Job, pre_rate: str) -> str:
     return out
 
 
-def segment_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int]:
-    """Filtergraph de um segmento: (texto, rótulo do vídeo, rótulos de áudio, quadros, amostras)."""
+def _crop_zoom(job: Job, z: float, center: tuple[float, float]) -> list[str]:
+    """Zoom fixo (recorte + escala) com o ponto escolhido."""
+    if z <= 1.001:
+        return []
+    cw, ch = _even(job.W / z), _even(job.H / z)
+    cx, cy = center
+    x = int(min(job.W - cw, max(0, job.W * cx - cw / 2)))
+    y = int(min(job.H - ch, max(0, job.H * cy - ch / 2)))
+    return [f"crop={cw}:{ch}:{x}:{y}", f"scale={job.W}:{job.H}:flags=lanczos"]
+
+
+class _Inputs:
+    """Entradas extras do processo de um segmento (continuação para dissolver, logo)."""
+
+    def __init__(self, job: Job) -> None:
+        self.job = job
+        self.args: list[str] = []
+        self.n = 2           # 0 = origem, 1 = silêncio
+        self.logo: int | None = None
+        self.sources: dict[tuple[float, float], int] = {}
+
+    def add(self, args: list[str]) -> int:
+        self.args += args
+        self.n += 1
+        return self.n - 1
+
+    def source_at(self, t: float, length: float) -> int:
+        key = (round(t, 5), round(length, 5))
+        if key not in self.sources:
+            self.sources[key] = self.add(["-ss", f"{max(0.0, t):.5f}", "-t", f"{length + 0.5:.5f}",
+                                          "-i", str(self.job.source)])
+        return self.sources[key]
+
+    def logo_input(self) -> int:
+        if self.logo is None:
+            self.logo = self.add(["-i", self.job.logo["file"]])
+        return self.logo
+
+
+def _dip_filters(c: dict, nf: int, rate: float) -> list[str]:
+    """Escurecer/flash nas bordas de um clipe (em quadros da saída)."""
+    f = []
+    L = nf / rate
+    tin, tout = c.get("_tin"), c.get("_tout")
+    if tin and tin["kind"] in ("black", "flash"):
+        d = tin["d"] if tin["first"] or tin["kind"] == "flash" else tin["d"] / 2
+        color = "white" if tin["kind"] == "flash" else "black"
+        f.append(f"fade=t=in:st=0:d={min(d, L):.4f}:color={color}")
+    if tout and tout["kind"] == "black":
+        d = min(tout["d"] / 2, L)
+        f.append(f"fade=t=out:st={max(0.0, L - d):.4f}:d={d:.4f}:color=black")
+    return f
+
+
+def _dissolve(g: Graph, job: Job, ins: _Inputs, v: str, c: dict) -> str:
+    """Dissolver: a continuação do clipe anterior some por cima do começo deste."""
+    tin = c.get("_tin")
+    if not tin or tin["kind"] != "dissolve":
+        return v
+    out_rate_s, out_rate = job.rate
+    d = tin["d"]
+    nd = max(1, _frame(d, out_rate))
+    sp = tin["cont_speed"]
+    src_len = d * sp
+    idx = ins.source_at(tin["cont_t"], src_len)
+    base = _video_base(g, job, out_rate_s, f"{idx}:v")
+    if tin["frozen"]:
+        f = ["trim=end_frame=1", *_crop_zoom(job, tin.get("cont_zoom", 1.0), tin.get("cont_center", (0.5, 0.5))),
+             f"loop=loop={nd}:size=1:start=0", f"setpts=N/({out_rate_s})/TB"]
+    else:
+        f = [f"trim=end={src_len + 2 / out_rate:.5f}", "setpts=PTS-STARTPTS"]
+        if abs(sp - 1.0) > 1e-4:
+            f.append(f"setpts=PTS/{sp:.5f}")
+        f += [f"fps={out_rate_s}", "tpad=stop_mode=clone:stop=-1"]
+    f += [f"trim=end_frame={nd}", "setpts=PTS-STARTPTS", "format=yuva420p",
+          f"fade=t=out:st=0:d={nd / out_rate:.4f}:alpha=1"]
+    cont = g.one(base, f, "xc")
+    return g.one([v, cont], "overlay=0:0:eof_action=pass:format=auto", "xo")
+
+
+def _post(g: Graph, job: Job, ins: _Inputs, v: str, t0: float, total_frames: int, is_last: bool) -> str:
+    """Depois dos clipes: textos (ASS), logo, fade final e formato de entrega."""
+    out_rate = job.rate[1]
+    post = []
+    if job.ass_file:
+        post += [f"setpts=PTS+{t0:.6f}/TB", f"ass=filename={job.ass_file}:fontsdir=fonts",
+                 "setpts=PTS-STARTPTS"]
+    if post:
+        v = g.one(v, post, "tx")
+    if job.logo:
+        li = ins.logo_input()
+        v = g.one([v, f"{li}:v"], f"overlay={job.logo['x']}:{job.logo['y']}:format=auto", "lg")
+    post = []
+    if job.fade_out_video > 0 and is_last:
+        d = min(job.fade_out_video, total_frames / out_rate)
+        post.append(f"fade=t=out:st={total_frames / out_rate - d:.4f}:d={d:.4f}")
+    post.append("format=yuv420p")
+    return g.one(v, post, "vout")
+
+
+def _stem_source(g: Graph, job: Job, stem: str, inp: int) -> str | None:
+    tracks = job.tracks.get(stem) or []
+    if not tracks:
+        return None
+    ins = []
+    for tr in tracks:
+        f = [f"aresample={SR}", "aformat=sample_fmts=fltp:channel_layouts=stereo"]
+        if tr.get("mono_fix") == "left":
+            f.append("pan=stereo|c0=c0|c1=c0")
+        elif tr.get("mono_fix") == "right":
+            f.append("pan=stereo|c0=c1|c1=c1")
+        vol = float(tr.get("volume", 1.0))
+        if abs(vol - 1.0) > 1e-3:
+            f.append(f"volume={vol:.3f}")
+        ins.append(g.one(f"{inp}:a:{tr['index']}", f, f"{stem}_t"))
+    return ins[0] if len(ins) == 1 else g.one(ins, f"amix=inputs={len(ins)}:normalize=0", f"{stem}_mix")
+
+
+@dataclass
+class _APiece:
+    piece: Piece
+    gain: float
+    tin: dict | None = None      # transição no começo deste pedaço
+    tout: dict | None = None     # transição no fim
+    edge_in: float = 0.0         # rampa curta na emenda com o pedaço anterior (s)
+    edge_out: float = 0.0
+    cont_idx: int | None = None  # entrada da continuação (dissolver)
+
+
+def _audio_pieces(seg: Seg) -> list[_APiece]:
+    """Pedaços de áudio: mesma velocidade e volume, sem transição no meio, unidos."""
+    out: list[_APiece] = []
+    for c, ps in seg.items:
+        gain = clip_gain(c)
+        for j, p in enumerate(ps):
+            tin = c.get("_tin") if j == 0 else None
+            tout = c.get("_tout") if j == len(ps) - 1 else None
+            if out and abs(out[-1].piece.end - p.start) < 1e-6 and abs(out[-1].piece.speed - p.speed) < 1e-6 \
+                    and abs(out[-1].gain - gain) < 1e-6 and not tin and not out[-1].tout:
+                prev = out[-1]
+                prev.piece = Piece(prev.piece.start, p.end, p.speed)
+                prev.tout = tout
+            else:
+                # Emenda sem transição: volume diferente pede uma rampa curta (12 ms); velocidade
+                # diferente (rampa de câmera lenta) deixa a onda descontínua: 3 ms tiram o clique.
+                edge = 0.0
+                if out and not tin and not out[-1].tout:
+                    if abs(out[-1].gain - gain) > 1e-6:
+                        edge = 0.012
+                    elif abs(out[-1].piece.speed - p.speed) > 1e-6 or abs(out[-1].piece.end - p.start) > 1e-6:
+                        edge = 0.003
+                    out[-1].edge_out = max(out[-1].edge_out, edge)
+                out.append(_APiece(p, gain, tin, tout, edge_in=edge))
+    return out
+
+
+def segment_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int, list[str]]:
+    """Filtergraph de um segmento: (texto, vídeo, áudios, quadros, amostras, entradas extras)."""
     g = Graph()
+    ins = _Inputs(job)
     out_rate_s, out_rate = job.rate
     src_rate_s, src_rate = media.output_rate(job.info.get("fps") or 30, 240)
     min_speed = min(p.speed for p in seg.pieces)
@@ -584,8 +854,7 @@ def segment_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int]:
         a, b = c["start"] - seg.src_start, c["end"] - seg.src_start
         f = [f"trim=start={a:.5f}:end={b:.5f}", "setpts=PTS-STARTPTS"]
         if c.get("zoom", 1.0) > 1.0:
-            f.append(f"zoompan=z='{zoom_expr(c, 0.0)}':x='iw/2-(iw/zoom/2)'"
-                     f":y='ih/2-(ih/zoom/2)':d=1:s={job.W}x{job.H}:fps={pre_s}")
+            f.append(zoompan_filter(c, job.W, job.H, pre_s))
         slow = min(p.speed for p in ps)
         if any(abs(p.speed - 1.0) > 1e-4 for p in ps):
             f.append(warp_expr(c, ps))
@@ -598,106 +867,121 @@ def segment_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int]:
                           f"scale={job.W}:{job.H}:flags=bicubic"]
         nf = max(1, frames[k + 1] - frames[k])
         f += [f"fps={out_rate_s}", "tpad=stop_mode=clone:stop=6", f"trim=end_frame={nf}",
-              "setpts=PTS-STARTPTS"]
-        vouts.append(g.one(vi, f, "vp"))
+              "setpts=PTS-STARTPTS", *_dip_filters(c, nf, out_rate)]
+        vo = g.one(vi, f, "vp")
+        vouts.append(_dissolve(g, job, ins, vo, c))
     v = g.one(vouts, f"concat=n={n}:v=1:a=0", "vc") if n > 1 else vouts[0]
     total_frames = frames[-1] - frames[0]
-    t0 = frames[0] / out_rate
-    post = []
-    if job.ass_file:
-        post += [f"setpts=PTS+{t0:.6f}/TB", f"ass=filename={job.ass_file}:fontsdir=fonts",
-                 "setpts=PTS-STARTPTS"]
-    if job.fade_out_video > 0 and frames[-1] >= _frame(job.total_out, out_rate):
-        d = min(job.fade_out_video, total_frames / out_rate)
-        post.append(f"fade=t=out:st={total_frames / out_rate - d:.4f}:d={d:.4f}")
-    post.append("format=yuv420p")
-    vlabel = g.one(v, post, "vout")
+    vlabel = _post(g, job, ins, v, frames[0] / out_rate, total_frames,
+                   frames[-1] >= _frame(job.total_out, out_rate))
 
-    # Áudio: pedaços de mesma velocidade unidos; cada um com o número exato de amostras.
-    apieces: list[Piece] = []
-    for p in seg.pieces:
-        if apieces and abs(apieces[-1].end - p.start) < 1e-6 and abs(apieces[-1].speed - p.speed) < 1e-6:
-            apieces[-1] = Piece(apieces[-1].start, p.end, p.speed)
-        else:
-            apieces.append(p)
+    # Áudio: cada pedaço com o número exato de amostras.
+    apieces = _audio_pieces(seg)
     bounds = [seg.out_start]
-    for p in apieces:
-        bounds.append(bounds[-1] + p.out_len)
+    for ap in apieces:
+        bounds.append(bounds[-1] + ap.piece.out_len)
     samples = [_sample(x) for x in bounds]
     # O total de amostras segue a contagem de quadros (vídeo e áudio terminam juntos).
     samples[-1] = _sample(frames[-1] / out_rate)
     samples[0] = _sample(frames[0] / out_rate)
     total_samples = samples[-1] - samples[0]
     m = len(apieces)
-    alabels = []
     pitch = job.export.get("slowmo_audio", "pitch") == "pitch"
+    # A continuação usada no dissolver também traz o som do clipe anterior (crossfade).
+    for ap in apieces:
+        if ap.tin and ap.tin["kind"] == "dissolve" and not ap.tin["frozen"]:
+            ap.cont_idx = ins.source_at(ap.tin["cont_t"], ap.tin["d"] * ap.tin["cont_speed"])
+    alabels = []
     for stem in ("game", "voice"):
-        tracks = job.tracks.get(stem) or []
-        if not tracks:
+        src = _stem_source(g, job, stem, 0)
+        if src is None:
             alabels.append(g.one("1:a", [f"atrim=end_sample={total_samples}"], f"{stem}_null"))
             continue
-        ins = []
-        for tr in tracks:
-            f = [f"aresample={SR}", "aformat=sample_fmts=fltp:channel_layouts=stereo"]
-            if tr.get("mono_fix") == "left":
-                f.append("pan=stereo|c0=c0|c1=c0")
-            elif tr.get("mono_fix") == "right":
-                f.append("pan=stereo|c0=c1|c1=c1")
-            vol = float(tr.get("volume", 1.0))
-            if abs(vol - 1.0) > 1e-3:
-                f.append(f"volume={vol:.3f}")
-            ins.append(g.one(f"0:a:{tr['index']}", f, f"{stem}_t"))
-        src = ins[0] if len(ins) == 1 else g.one(ins, f"amix=inputs={len(ins)}:normalize=0", f"{stem}_mix")
         a_ins = g.chain(src, f"asplit={m}", f"{stem}_s", m) if m > 1 else [src]
         a_outs = []
-        for k, (p, ai) in enumerate(zip(apieces, a_ins)):
+        for k, (ap, ai) in enumerate(zip(apieces, a_ins)):
+            p = ap.piece
             a, b = p.start - seg.src_start, p.end - seg.src_start
-            f = [f"atrim=start={a:.5f}:end={b:.5f}", "asetpts=PTS-STARTPTS"]
-            if abs(p.speed - 1.0) > 1e-4:
-                if p.speed < 1.0 and pitch:
-                    f += [f"asetrate={SR * p.speed:.3f}", f"aresample={SR}"]
-                else:
-                    f += _atempo(p.speed)
             ns = max(1, samples[k + 1] - samples[k])
-            f += ["apad", f"atrim=end_sample={ns}", "asetpts=PTS-STARTPTS"]
-            a_outs.append(g.one(ai, f, f"{stem}_p"))
+            L = ns / SR
+            f = [f"atrim=start={a:.5f}:end={b:.5f}", "asetpts=PTS-STARTPTS", *_speed_audio(p.speed, pitch),
+                 "apad", f"atrim=end_sample={ns}", "asetpts=PTS-STARTPTS"]
+            if abs(ap.gain - 1.0) > 1e-4:
+                f.append(f"volume={ap.gain:.4f}")
+            if ap.tin and ap.tin["kind"] == "black":
+                d = ap.tin["d"] if ap.tin["first"] else ap.tin["d"] / 2
+                f.append(f"afade=t=in:d={min(d, L):.4f}:curve=qsin:silence=0.25")
+            elif ap.tin and ap.tin["kind"] == "dissolve":
+                f.append(f"afade=t=in:d={min(ap.tin['d'], L):.4f}:curve=qsin")
+            elif ap.edge_in:
+                f.append(f"afade=t=in:d={ap.edge_in:.3f}")
+            if ap.tout and ap.tout["kind"] == "black":
+                d = min(ap.tout["d"] / 2, L)
+                f.append(f"afade=t=out:st={max(0.0, L - d):.4f}:d={d:.4f}:curve=qsin:silence=0.25")
+            elif ap.edge_out:
+                f.append(f"afade=t=out:st={max(0.0, L - ap.edge_out):.4f}:d={ap.edge_out:.3f}")
+            lab = g.one(ai, f, f"{stem}_p")
+            if ap.cont_idx is not None:
+                csrc = _stem_source(g, job, stem, ap.cont_idx)
+                d = min(ap.tin["d"], L)
+                nsd = max(1, _sample(d))
+                cf = [f"atrim=end={ap.tin['d'] * ap.tin['cont_speed']:.5f}", "asetpts=PTS-STARTPTS",
+                      *_speed_audio(ap.tin["cont_speed"], pitch), "apad", f"atrim=end_sample={nsd}",
+                      "asetpts=PTS-STARTPTS", f"afade=t=out:d={d:.4f}:curve=qsin"]
+                cl = g.one(csrc, cf, f"{stem}_xc")
+                lab = g.one([lab, cl], ["amix=inputs=2:duration=first:normalize=0:dropout_transition=0",
+                                        "apad", f"atrim=end_sample={ns}", "asetpts=PTS-STARTPTS"], f"{stem}_xm")
+            a_outs.append(lab)
         a = g.one(a_outs, f"concat=n={m}:v=0:a=1", f"{stem}_c") if m > 1 else a_outs[0]
         d = 0.008
         T = total_samples / SR
         a = g.one(a, [f"afade=t=in:d={d}", f"afade=t=out:st={max(0.0, T - d):.5f}:d={d}"], f"{stem}_out")
         alabels.append(a)
-    return g.text(), vlabel, alabels, total_frames, total_samples
+    return g.text(), vlabel, alabels, total_frames, total_samples, ins.args
 
 
-def still_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int]:
-    """Tela final: último quadro desfocado e escurecido, parado."""
+def still_graph(job: Job, seg: Seg) -> tuple[str, str, list[str], int, int, list[str]]:
+    """Quadro parado: congelado (com zoom opcional) ou a tela final (desfocada e escurecida)."""
     g = Graph()
+    ins = _Inputs(job)
     out_rate_s, out_rate = job.rate
     f0, f1 = _frame(seg.out_start, out_rate), _frame(seg.out_start + seg.out_len, out_rate)
-    s0, s1 = _sample(seg.out_start), _sample(seg.out_start + seg.out_len)
+    s0, s1 = _sample(f0 / out_rate), _sample(f1 / out_rate)
     nf, ns = max(1, f1 - f0), max(1, s1 - s0)
     base = _video_base(g, job, out_rate_s)
-    v = g.one(base, ["trim=end_frame=1", "gblur=sigma=14", "eq=brightness=-0.12:saturation=0.9",
-                     f"loop=loop={nf}:size=1:start=0", f"setpts=N/({out_rate_s})/TB",
-                     f"trim=end_frame={nf}", "format=yuv420p"], "vout")
+    f = ["trim=end_frame=1"]
+    if seg.kind == "end":
+        f += ["gblur=sigma=14", "eq=brightness=-0.12:saturation=0.9"]
+    f += [f"loop=loop={nf}:size=1:start=0", f"setpts=N/({out_rate_s})/TB", f"trim=end_frame={nf}"]
+    clip = seg.items[0][0] if seg.items else None
+    if clip is not None:
+        if clip.get("zoom", 1.0) > 1.0:
+            f.append(zoompan_filter(clip, job.W, job.H, out_rate_s))
+            f += [f"trim=end_frame={nf}", "setpts=PTS-STARTPTS"]
+        f += _dip_filters(clip, nf, out_rate)
+    v = g.one(base, f, "st")
+    if clip is not None:
+        v = _dissolve(g, job, ins, v, clip)
+    v = _post(g, job, ins, v, f0 / out_rate, nf, f1 >= _frame(job.total_out, out_rate))
     a = g.chain("1:a", [f"atrim=end_sample={ns}", "asplit=2"], "null", 2)
-    return g.text(), v, a, nf, ns
+    return g.text(), v, a, nf, ns, ins.args
 
 
 def render_segment(job: Job, seg: Seg, index: int, progress: Callable[[float], None] | None,
                    cancel: threading.Event | None) -> Path:
     if seg.still:
-        graph, vl, als, nf, ns = still_graph(job, seg)
-        ss, tt = max(0.0, seg.src_start - 0.05), 1.0
+        graph, vl, als, nf, ns, extra = still_graph(job, seg)
+        ss = max(0.0, seg.src_start - 0.05) if seg.kind == "end" else seg.src_start
+        tt = 1.0
     else:
-        graph, vl, als, nf, ns = segment_graph(job, seg)
+        graph, vl, als, nf, ns, extra = segment_graph(job, seg)
         ss = seg.src_start
         tt = seg.src_end - seg.src_start + 0.6
     name = f"seg_{index:04d}.mkv"
     gfile = job.workdir / f"seg_{index:04d}.txt"
     gfile.write_text(graph, encoding="utf-8")
     cmd = [media.ffmpeg_bin(), "-y", "-ss", f"{ss:.5f}", "-t", f"{tt:.5f}", "-i", str(job.source),
-           "-f", "lavfi", "-i", f"anullsrc=r={SR}:cl=stereo",
+           "-f", "lavfi", "-i", f"anullsrc=r={SR}:cl=stereo", *extra,
            "-filter_complex_script", gfile.name, "-map", f"[{vl}]"]
     for a in als:
         cmd += ["-map", f"[{a}]"]
@@ -744,7 +1028,7 @@ def _voice_chain(au: dict) -> list[str]:
 
 
 def mix_graph(au: dict, T: float, has_voice: bool, music_input: int | None, sfx_inputs: dict[str, int],
-              sfx_events: list[tuple[str, float]]) -> tuple[str, str]:
+              sfx_events: list[tuple[str, float, float]]) -> tuple[str, str]:
     """Mixagem antes do ganho final: jogo, voz, música com ducking e efeitos."""
     g = Graph()
     duck = min(2.0, max(0.0, float(au.get("ducking", 1.0) or 0)))
@@ -780,20 +1064,20 @@ def mix_graph(au: dict, T: float, has_voice: bool, music_input: int | None, sfx_
         m = g.one(m, [f"afade=t=in:d={min(0.4, T / 4):.3f}",
                       f"afade=t=out:st={max(0.0, T - min(2.0, T / 4)):.3f}:d={min(2.0, T / 4):.3f}"], "mf")
         mix_in.append(m)
-    sv = float(au.get("sfx", 0) or 0)
-    if sfx_events and sv > 0:
-        by_name: dict[str, list[float]] = {}
-        for nm, t in sfx_events:
-            by_name.setdefault(nm, []).append(t)
+    if sfx_events:
+        by_name: dict[str, list[tuple[float, float]]] = {}
+        for nm, t, gain in sfx_events:
+            by_name.setdefault(nm, []).append((t, gain))
         fx_labels = []
-        for nm, times in by_name.items():
+        for nm, items in by_name.items():
             src = f"{sfx_inputs[nm]}:a"
-            outs = g.chain(src, f"asplit={len(times)}", "fs", len(times)) if len(times) > 1 else [src]
-            for o, t in zip(outs, times):
+            outs = g.chain(src, f"asplit={len(items)}", "fs", len(items)) if len(items) > 1 else [src]
+            for o, (t, gain) in zip(outs, items):
                 ms = int(round(t * 1000))
-                fx_labels.append(g.one(o, [f"aresample={SR}", f"adelay={ms}|{ms}"], "fd"))
-        fx = g.one(fx_labels, [f"amix=inputs={len(fx_labels)}:normalize=0", f"volume={sv:.3f}"], "fx") \
-            if len(fx_labels) > 1 else g.one(fx_labels[0], f"volume={sv:.3f}", "fx")
+                fx_labels.append(g.one(o, [f"aresample={SR}", "aformat=sample_fmts=fltp:channel_layouts=stereo",
+                                           f"volume={gain:.3f}", f"adelay={ms}|{ms}"], "fd"))
+        fx = g.one(fx_labels, f"amix=inputs={len(fx_labels)}:normalize=0", "fx") \
+            if len(fx_labels) > 1 else fx_labels[0]
         mix_in.append(fx)
     mixed = g.one(mix_in, f"amix=inputs={len(mix_in)}:duration=first:normalize=0:dropout_transition=0", "mix") \
         if len(mix_in) > 1 else mix_in[0]
@@ -847,6 +1131,67 @@ def _fx_points(clips: list[dict]) -> list[tuple[float, float]]:
     return pts
 
 
+def sfx_events(project: dict, short: dict | None, clips: list[dict], T_main: float,
+               T: float) -> list[tuple[str, float, float]]:
+    """(efeito, início na saída, ganho): automáticos (zoom/câmera lenta) e os colocados à mão."""
+    au = project.get("audio") or {}
+    sv = float(au.get("sfx", 0) or 0)
+    events = [(n, t, sv) for n, t in sfx.plan(_fx_points(clips), T_main)] if sv > 0 else []
+    marks = (short if short is not None else project).get("sfx_marks") or []
+    for m in marks:
+        name = m.get("name")
+        if name not in sfx.SOUNDS:
+            continue
+        t = float(m.get("t", 0)) - sfx.LEAD.get(name, 0.0)
+        gain = min(2.0, max(0.0, float(m.get("volume", 1.0))))
+        if gain > 0 and -sfx.LEAD.get(name, 0.0) <= t < T:
+            events.append((name, max(0.0, t), gain))
+    events.sort(key=lambda e: e[1])
+    return events
+
+
+LOGO_POSITIONS = ("tl", "tr", "bl", "br")
+
+
+def logo_box(project: dict, short: dict | None, W: int, H: int) -> dict | None:
+    """Tamanho e posição do logo (respeita a área da interface nos verticais)."""
+    lg = project.get("logo") or {}
+    if not lg.get("file") or not lg.get("enabled", True):
+        return None
+    if (short is None and not lg.get("main", True)) or (short is not None and not lg.get("shorts", True)):
+        return None
+    base = min(W, H)
+    lw = _even(base * min(0.5, max(0.04, float(lg.get("size", 0.14)))))
+    ar = float(lg.get("height", 1) or 1) / max(1.0, float(lg.get("width", 1) or 1))
+    lh = max(2, _even(lw * ar))
+    m = int(base * 0.035)
+    top, left, right, bottom = m, m, W - lw - m, H - lh - m
+    if short is not None:
+        plat = PLATFORMS.get(short.get("platform", "tiktok"), PLATFORMS["tiktok"])
+        top = int(H * plat.get("safe_top", 0.08)) + m
+        bottom = H - int(H * plat.get("safe_bottom", 0.15)) - lh - m
+        right = W - int(W * plat.get("safe_right", 0.0)) - lw - m
+    pos = lg.get("pos") if lg.get("pos") in LOGO_POSITIONS else "tr"
+    return {"x": left if pos[1] == "l" else right, "y": top if pos[0] == "t" else bottom, "w": lw, "h": lh,
+            "opacity": min(1.0, max(0.05, float(lg.get("opacity", 0.85))))}
+
+
+def prepare_logo(job: Job, project: dict, logo_path: Path | None) -> dict | None:
+    if not logo_path or not Path(logo_path).exists():
+        return None
+    box = logo_box(project, job.short, job.W, job.H)
+    if box is None:
+        return None
+    out = job.workdir / "logo.png"
+    proc = subprocess.run([media.ffmpeg_bin(), "-y", "-v", "error", "-i", str(Path(logo_path).resolve()), "-vf",
+                           f"scale={box['w']}:{box['h']}:flags=lanczos,format=rgba,"
+                           f"colorchannelmixer=aa={box['opacity']:.3f}", "-frames:v", "1", str(out)],
+                          capture_output=True, text=True, encoding="utf-8", errors="ignore")
+    if proc.returncode != 0 or not out.exists():
+        raise RenderError(f"Não consegui usar o logo: {proc.stderr[-300:]}")
+    return {**box, "file": "logo.png"}
+
+
 def _prepare_workdir(workdir: Path) -> None:
     if workdir.exists():
         shutil.rmtree(workdir)
@@ -856,7 +1201,7 @@ def _prepare_workdir(workdir: Path) -> None:
 
 
 def build_job(project: dict, target: str, source_path: Path, workdir: Path,
-              lut_path: Path | None = None) -> tuple[Job, list[dict], dict | None]:
+              lut_path: Path | None = None, logo_path: Path | None = None) -> tuple[Job, list[dict], dict | None]:
     info = project["source"]
     export = export_settings(project)
     short = None
@@ -887,6 +1232,7 @@ def build_job(project: dict, target: str, source_path: Path, workdir: Path,
               lut_mix=float((project.get("color") or {}).get("lut_mix", 1.0)), ass_file=None, hud=hud,
               geo=geo, total_out=total,
               fade_out_video=0.0 if short else float(export.get("fade_out_video", 0.5) or 0))
+    job.logo = prepare_logo(job, project, logo_path)
     return job, clips, short
 
 
@@ -895,19 +1241,22 @@ def write_ass(job: Job, project: dict, short: dict | None, clips: list[dict], to
     own_only = project.get("mode") == "cs2" and any(k.get("own") for k in kills)
     if short is not None:
         txt = overlay.build_ass({**short, "clips": clips}, job.W, job.H, kills, own_only, total)
-    elif export_settings(project).get("burn_captions") and project.get("subtitles"):
-        txt = overlay.build_ass({"platform": "youtube", "hook_text": "", "captions": project["subtitles"],
-                                 "captions_enabled": True, "callouts": False, "clips": clips},
-                                job.W, job.H, None, False, total)
     else:
-        return
+        burn = bool(export_settings(project).get("burn_captions") and project.get("subtitles"))
+        if not burn and not project.get("texts"):
+            return
+        txt = overlay.build_ass({"platform": "youtube", "hook_text": "", "captions": project.get("subtitles") or [],
+                                 "captions_enabled": burn, "callouts": False, "clips": clips,
+                                 "texts": project.get("texts") or []},
+                                job.W, job.H, None, False, total)
     (job.workdir / "overlay.ass").write_text(txt, encoding="utf-8")
     job.ass_file = "overlay.ass"
 
 
 def render(project: dict, target: str, source_path: str | Path, out_path: str | Path,
            workdir: str | Path, *, cache_dir: str | Path, music_path: str | Path | None = None,
-           lut_path: str | Path | None = None, progress: ProgressFn | None = None,
+           lut_path: str | Path | None = None, logo_path: str | Path | None = None,
+           progress: ProgressFn | None = None,
            cancel: threading.Event | None = None, workers: int | None = None,
            keep_workdir: bool = False) -> dict:
     """Renderiza o vídeo principal (`target="main"`) ou um corte (id do corte)."""
@@ -916,14 +1265,14 @@ def render(project: dict, target: str, source_path: str | Path, out_path: str | 
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     job, clips, short = build_job(project, target, Path(source_path), workdir,
-                                  Path(lut_path) if lut_path else None)
+                                  Path(lut_path) if lut_path else None, Path(logo_path) if logo_path else None)
     export = job.export
     segs = plan_segments(clips)
     end_screen = 0.0 if short else min(20.0, max(0.0, float(export.get("end_screen", 0) or 0)))
     if end_screen > 0:
         last_c = sequence(clips)[-1][0]
         segs.append(Seg(src_start=float(last_c["end"]), src_end=float(last_c["end"]),
-                        out_start=job.total_out, out_len=end_screen, still=True))
+                        out_start=job.total_out, out_len=end_screen, kind="end"))
         job.fade_out_video = 0.0
     T_main = job.total_out
     T = T_main + end_screen
@@ -981,16 +1330,14 @@ def render(project: dict, target: str, source_path: str | Path, out_path: str | 
                    "-i", str(music.resolve())]
         music_input = 1
     sfx_inputs: dict[str, int] = {}
-    events: list[tuple[str, float]] = []
-    if float(au.get("sfx", 0) or 0) > 0:
-        events = sfx.plan(_fx_points(clips), T_main)
-        if events:
-            assets = sfx.ensure_assets(cache_dir)
-            nxt = 1 + (1 if music_input else 0)
-            for name in sorted({e[0] for e in events}):
-                inputs += ["-i", str(Path(assets[name]).resolve())]
-                sfx_inputs[name] = nxt
-                nxt += 1
+    events = sfx_events(project, short, clips, T_main, T)
+    if events:
+        assets = sfx.ensure_assets(cache_dir)
+        nxt = 1 + (1 if music_input else 0)
+        for name in sorted({e[0] for e in events}):
+            inputs += ["-i", str(Path(assets[name]).resolve())]
+            sfx_inputs[name] = nxt
+            nxt += 1
 
     # Passada 1: mixagem completa (cadeias, ducking, efeitos) num arquivo intermediário,
     # medindo o loudness ao mesmo tempo. As passadas seguintes só aplicam ganho e limitador.
@@ -1033,13 +1380,17 @@ def render(project: dict, target: str, source_path: str | Path, out_path: str | 
                "-metadata", f"title={title}", "-movflags", "+faststart", str(out_path.resolve())]
         run_ffmpeg(cmd, T, lambda x: report(0.93 + 0.06 * x, "Finalizando"), cancel, cwd=workdir)
 
-    mux(CEILING)
+    ceiling = CEILING
+    mux(ceiling)
     li, tp = measure_file(out_path)
-    # Transientes muito secos (tiros) podem passar do teto depois do AAC:
-    # refaz só o áudio com o teto mais baixo (o vídeo é copiado).
-    if tp is not None and tp > TRUE_PEAK_MAX:
+    # Transientes muito secos (tiros) podem passar do teto depois do AAC: refaz só o
+    # áudio com o teto mais baixo (o vídeo é copiado), até duas vezes.
+    for _ in range(2):
+        if tp is None or tp <= TRUE_PEAK_MAX:
+            break
         report(0.97, "Ajustando picos")
-        mux(CEILING * 10 ** (-(tp - TRUE_PEAK_MAX + 0.3) / 20))
+        ceiling *= 10 ** (-(tp - TRUE_PEAK_MAX + 0.3) / 20)
+        mux(ceiling)
         li, tp = measure_file(out_path)
     if not keep_workdir:
         shutil.rmtree(workdir, ignore_errors=True)
@@ -1071,33 +1422,54 @@ def locate(clips: list[dict], t_out: float) -> tuple[dict, float, float] | None:
     return c, c["end"], o0
 
 
+def dip_at(clip: dict, u: float, L: float) -> tuple[float, str]:
+    """Opacidade (0–1) e cor do escurecer/flash `u` segundos depois do início do clipe."""
+    tin, tout = clip.get("_tin"), clip.get("_tout")
+    if tin and tin["kind"] in ("black", "flash"):
+        d = tin["d"] if tin["first"] or tin["kind"] == "flash" else tin["d"] / 2
+        if u < d:
+            return 1 - u / d, "white" if tin["kind"] == "flash" else "black"
+    if tout and tout["kind"] == "black":
+        d = tout["d"] / 2
+        if u > L - d:
+            return min(1.0, (u - (L - d)) / d), "black"
+    return 0.0, "black"
+
+
 def render_still(project: dict, target: str, t_out: float, source_path: str | Path, out_jpg: str | Path,
-                 workdir: str | Path, lut_path: str | Path | None = None, width: int | None = None) -> Path:
+                 workdir: str | Path, lut_path: str | Path | None = None, width: int | None = None,
+                 logo_path: str | Path | None = None) -> Path:
     workdir = Path(workdir).resolve()
     _prepare_workdir(workdir)
     job, clips, short = build_job(project, target, Path(source_path), workdir,
-                                  Path(lut_path) if lut_path else None)
+                                  Path(lut_path) if lut_path else None, Path(logo_path) if logo_path else None)
     loc = locate(clips, t_out)
     if loc is None:
         raise RenderError("Nada para mostrar.")
-    clip, src_t, _o0 = loc
+    clip, src_t, o0 = loc
+    seq = {id(c): (a, b) for c, a, b in sequence(clips)}
+    c0, c1 = seq.get(id(clip), (o0, o0 + 1))
+    t_out = max(0.0, min(t_out, job.total_out - 1e-3))
     write_ass(job, project, short, clips, job.total_out)
     g = Graph()
     base = _video_base(g, job, job.rate[0])
-    f = ["trim=end_frame=1"]
-    z = zoom_at(clip, src_t)
-    if z > 1.001:
-        cw, ch = _even(job.W / z), _even(job.H / z)
-        f += [f"crop={cw}:{ch}:(iw-ow)/2:(ih-oh)/2", f"scale={job.W}:{job.H}:flags=lanczos"]
+    f = ["trim=end_frame=1", *_crop_zoom(job, zoom_at(clip, src_t, t_out - o0), zoom_center(clip))]
+    alpha, color = dip_at(clip, t_out - c0, c1 - c0)
+    if alpha > 0.004:
+        f.append(f"drawbox=x=0:y=0:w=iw:h=ih:color={color}@{alpha:.3f}:t=fill")
     if job.ass_file:
         f += [f"setpts=PTS+{t_out:.4f}/TB", f"ass=filename={job.ass_file}:fontsdir=fonts"]
-    if width and width < job.W:
-        f.append(f"scale={_even(width)}:-2:flags=bicubic")
     v = g.one(base, f, "still")
+    extra: list[str] = []
+    if job.logo:
+        v = g.one([v, "1:v"], f"overlay={job.logo['x']}:{job.logo['y']}:format=auto", "lg")
+        extra = ["-i", job.logo["file"]]
+    if width and width < job.W:
+        v = g.one(v, f"scale={_even(width)}:-2:flags=bicubic", "sc")
     gfile = workdir / "still.txt"
     gfile.write_text(g.text(), encoding="utf-8")
     out_jpg = Path(out_jpg).resolve()
-    cmd = [media.ffmpeg_bin(), "-y", "-v", "error", "-ss", f"{max(0.0, src_t):.4f}", "-i", str(job.source),
+    cmd = [media.ffmpeg_bin(), "-y", "-v", "error", "-ss", f"{max(0.0, src_t):.4f}", "-i", str(job.source), *extra,
            "-filter_complex_script", gfile.name, "-map", f"[{v}]", "-frames:v", "1", "-q:v", "3", str(out_jpg)]
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=workdir, encoding="utf-8", errors="ignore")
     shutil.rmtree(workdir, ignore_errors=True)

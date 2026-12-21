@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 RAMP_STEPS = 4          # máximo de degraus por lado (degraus de ~0,08 s ou mais)
+FREEZE_SPAN = 0.05      # trecho da origem guardado num quadro congelado
 
 
 @dataclass
@@ -28,8 +29,16 @@ def _smooth(x: float) -> float:
     return x * x * (3 - 2 * x)
 
 
+def freeze_hold(clip: dict) -> float:
+    return min(10.0, max(0.1, float(clip.get("hold", 1.0) or 1.0)))
+
+
 def clip_pieces(clip: dict) -> list[Piece]:
     s, e = float(clip["start"]), float(clip["end"])
+    if clip.get("freeze"):
+        # Quadro congelado: um pedaço mínimo da origem esticado até `hold` segundos.
+        e = s + FREEZE_SPAN
+        return [Piece(s, e, FREEZE_SPAN / freeze_hold(clip))]
     speed = max(0.1, float(clip.get("speed", 1.0) or 1.0))
     ramp = max(0.0, float(clip.get("ramp", 0.0) or 0.0))
     if e <= s:
@@ -58,6 +67,8 @@ def timeline_length(clips: list[dict]) -> float:
 
 def src_to_out_in_clip(clip: dict, t: float) -> float | None:
     """Tempo de saída (relativo ao início do clipe) de um instante da origem."""
+    if clip.get("freeze"):
+        return None     # o quadro congelado repete um instante que já apareceu
     if not (clip["start"] - 1e-6 <= t <= clip["end"] + 1e-6):
         return None
     acc = 0.0

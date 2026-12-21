@@ -1,4 +1,5 @@
-"""Textos sobre o vídeo (gancho, legendas palavra a palavra, contador de abates) em ASS.
+"""Textos sobre o vídeo (gancho, legendas palavra a palavra, contador de abates e
+textos livres do usuário) em ASS.
 
 O ASS é desenhado pelo libass (filtro `ass` do FFmpeg) com a fonte embutida
 (Anton, licença OFL), com contorno e sombra, respeitando a área segura de
@@ -63,10 +64,72 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 Style: Hook,{FONT},{hook},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,{max(4, hook // 14)},{max(2, hook // 30)},8,{side},{side},{top},1
 Style: Caption,{FONT},{cap},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,{max(4, cap // 13)},{max(2, cap // 30)},2,{side},{right},{bottom},1
 Style: Callout,{FONT},{call},&H0000D7FF,&H0000D7FF,&H00000000,&H96000000,0,0,0,0,100,100,2,0,1,{max(5, call // 12)},{max(2, call // 28)},5,{side},{right},0,1
+Style: TxtOutline,{FONT},{cap},&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,4,2,5,{int(W * 0.04)},{int(W * 0.04)},0,1
+Style: TxtBox,{FONT},{cap},&H00FFFFFF,&H00FFFFFF,&H40000000,&H00000000,0,0,0,0,100,100,1,0,3,8,0,5,{int(W * 0.04)},{int(W * 0.04)},0,1
+Style: TxtShadow,{FONT},{cap},&H00FFFFFF,&H00FFFFFF,&H00000000,&H50000000,0,0,0,0,100,100,1,0,1,0,6,5,{int(W * 0.04)},{int(W * 0.04)},0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
+
+
+TEXT_STYLES = ("outline", "box", "shadow")
+TEXT_ANIMS = ("none", "fade", "pop", "slide")
+
+
+def ass_color(hex_color: str, default: str = "&HFFFFFF&") -> str:
+    """#RRGGBB -> cor de override do ASS (&HBBGGRR&)."""
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", str(hex_color or ""))
+    if not m:
+        return default
+    h = m.group(1).upper()
+    return f"&H{h[4:6]}{h[2:4]}{h[0:2]}&"
+
+
+def text_lines(text: str) -> list[str]:
+    return [ln for ln in (clean_text(x) for x in str(text or "").replace("\r", "").split("\n")[:4]) if ln]
+
+
+def text_size(t: dict, W: int, H: int) -> int:
+    return max(8, int(round(min(W, H) * min(0.3, max(0.02, float(t.get("size", 0.08)))))))
+
+
+def text_events(texts: list[dict], W: int, H: int, duration: float | None = None) -> list[str]:
+    """Textos livres: posição (centro, 0–1), tamanho, cor, estilo e animação de entrada."""
+    out = []
+    for t in texts or []:
+        lines = text_lines(t.get("text", ""))
+        st, en = float(t.get("start", 0)), float(t.get("end", 0))
+        if duration is not None:
+            en = min(en, duration)
+        if not lines or en - st < 0.05:
+            continue
+        fs = text_size(t, W, H)
+        x = int(W * min(1.0, max(0.0, float(t.get("x", 0.5)))))
+        y = int(H * min(1.0, max(0.0, float(t.get("y", 0.5)))))
+        style = t.get("style") if t.get("style") in TEXT_STYLES else "outline"
+        anim = t.get("anim") if t.get("anim") in TEXT_ANIMS else "pop"
+        tags = [rf"\an5\fs{fs}\1c{ass_color(t.get('color', '#FFFFFF'))}"]
+        if style == "outline":
+            tags.append(rf"\bord{max(2, fs // 14)}\shad{max(1, fs // 30)}")
+        elif style == "box":
+            tags.append(rf"\bord{max(4, fs // 5)}\shad0\3c{ass_color(t.get('box_color', '#000000'), '&H000000&')}\3a&H40&")
+        else:
+            tags.append(rf"\bord0\shad{max(2, fs // 12)}\4a&H50&")
+        dur_ms = int((en - st) * 1000)
+        fade_out = min(180, dur_ms // 4)
+        if anim == "slide":
+            tags.append(rf"\move({x},{y + int(H * 0.05)},{x},{y},0,220)\fad(140,{fade_out})")
+        else:
+            tags.append(rf"\pos({x},{y})")
+            if anim == "fade":
+                tags.append(rf"\fad({min(220, dur_ms // 4)},{fade_out})")
+            elif anim == "pop":
+                tags.append(rf"\fad(0,{fade_out})\fscx70\fscy70\t(0,120,\fscx112\fscy112)\t(120,220,\fscx100\fscy100)")
+        style_name = {"outline": "TxtOutline", "box": "TxtBox", "shadow": "TxtShadow"}[style]
+        body = "\\N".join(lines)
+        out.append(f"Dialogue: 4,{ts(st)},{ts(en)},{style_name},,0,0,0,,{{{''.join(tags)}}}{body}")
+    return out
 
 
 def chunk_words(words: list[dict], max_words: int = 3, max_chars: int = 16, max_gap: float = 0.6,
@@ -160,6 +223,7 @@ def build_ass(short: dict, W: int, H: int, kills: list[dict] | None = None,
                 continue
             fx = rf"{{\pos({W // 2},{y})\fad(40,220)\fscx70\fscy70\t(0,120,\fscx115\fscy115)\t(120,240,\fscx100\fscy100)}}"
             lines.append(f"Dialogue: 3,{ts(t)},{ts(t + 1.1)},Callout,,0,0,0,,{fx}{label}")
+    lines += text_events(short.get("texts") or [], W, H, duration)
     return "\n".join(lines) + "\n"
 
 

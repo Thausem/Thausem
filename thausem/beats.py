@@ -148,7 +148,8 @@ def snap_to_beats(clips: list[dict], beats: list[float], offset: float = 0.0,
             continue
         L = clip_out_length(c)
         end_t = t + L
-        if i in cut_set and abs(c.get("speed", 1.0) - 1.0) < 1e-6 and c.get("zoom", 1.0) <= 1.0:
+        if i in cut_set and abs(c.get("speed", 1.0) - 1.0) < 1e-6 and c.get("zoom", 1.0) <= 1.0 \
+                and not c.get("freeze"):
             j = int(np.argmin(np.abs(out_beats - end_t)))
             delta = float(out_beats[j] - end_t)
             if 0.02 < abs(delta) <= tolerance:

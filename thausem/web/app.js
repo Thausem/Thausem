@@ -101,8 +101,10 @@ const S = {
   saveTimer: 0, saving: false, savingPromise: null, saveAgain: false, dirty: false, saveDerived: false,
   ccId: "cc", ccN: 0, topMode: "free", expSel: null, tab: "clips",
   wantSrc: null, seeking: false, drawPending: false, tlCache: null, drag: null, dragRow: null,
+  selText: null, selSfx: null, selKind: null, pickZoom: null, logoImg: null, xf: null, frz: null, textHits: [], viewXf: null,
+  textDrag: null, sbDrag: null, lastT: null, sfx: {},
 };
-const EDIT_KEYS = ["timeline", "shorts", "color", "audio", "export", "markers", "subtitles"];
+const EDIT_KEYS = ["timeline", "shorts", "color", "audio", "export", "markers", "subtitles", "texts", "sfx_marks", "logo"];
 const DERIVED_KEYS = ["mode", "mode_label", "format", "format_label", "target_duration", "options", "curve",
   "events", "kills", "dead", "warnings", "color_auto", "color_look"];
 const PLATFORM_ORDER = ["tiktok", "reels", "shorts", "tiktok60"];
@@ -123,6 +125,9 @@ function shortRule(sh) {
 
 /* ------------------------------------------------- velocidade (retime.py) */
 const RAMP_STEPS = 4;
+const FREEZE_SPAN = 0.05;
+const TR_DEF = { black: 0.4, flash: 0.3, dissolve: 0.5 };
+const freezeHold = c => clamp(num(c.hold, 1), 0.1, 10);
 const smooth = x => x * x * (3 - 2 * x);
 function pyRound(x) {
   const f = Math.floor(x);
@@ -130,6 +135,7 @@ function pyRound(x) {
   return Math.round(x);
 }
 function clipPieces(c) {
+  if (c.freeze) return [{ start: +c.start, end: +c.start + FREEZE_SPAN, speed: FREEZE_SPAN / freezeHold(c), freeze: true }];
   const s = +c.start, e = +c.end;
   const speed = Math.max(0.1, +c.speed || 1), ramp = Math.max(0, +c.ramp || 0);
   if (!(e > s)) return [];
@@ -159,11 +165,12 @@ function buildSeq(clips) {
     items.push({ clip: c, o0: t, o1: o, pieces });
     t = o;
   }
-  return items;
+  return annotateTransitions(items);
 }
 function seqItems() { return S.seqCache || (S.seqCache = buildSeq(curClips())); }
 function seqTotal(items = seqItems()) { return items.length ? items[items.length - 1].o1 : 0; }
 function srcToOutInClip(c, t) {
+  if (c.freeze) return null;
   if (!(c.start - 1e-6 <= t && t <= c.end + 1e-6)) return null;
   let acc = 0;
   for (const p of clipPieces(c)) {
@@ -187,9 +194,13 @@ function locate(T) {
   }
   return null;
 }
-function zoomAt(c, srcT) {
+function zoomAt(c, srcT, outT = 0) {
   const Z = Math.max(1, +c.zoom || 1);
   if (Z <= 1) return 1;
+  if (c.freeze) {
+    const hold = freezeHold(c), E = Math.max(0.05, Math.min(hold, num(c.zoom_ease, 0) || hold * 0.6));
+    return 1 + (Z - 1) * smooth(clamp(outT / E, 0, 1));
+  }
   const L = Math.max(0.05, c.end - c.start), E = Math.max(0.02, Math.min(L / 2, +c.zoom_ease || 0.12));
   const u = srcT - c.start;
   return 1 + (Z - 1) * smooth(clamp(u / E, 0, 1)) * smooth(clamp((L - u) / E, 0, 1));
@@ -268,6 +279,7 @@ async function boot() {
     S.shortPlatforms = prof.short_platforms;
     S.exportDefaults = prof.export_defaults;
     S.neutral = prof.neutral_color;
+    S.sfx = prof.sfx || {};
     if (document.fonts) document.fonts.load("40px Anton").then(requestDraw).catch(() => {});
     $("#pathBox").classList.toggle("hidden", !info.allow_local_paths);
     $("#serverInfo").textContent = `Thausem ${info.version} · ${info.ffmpeg} · vídeo: ${info.encoder} · ` +
@@ -537,8 +549,13 @@ function enterEditor() {
   p.markers = p.markers || [];
   p.subtitles = p.subtitles || [];
   p.shorts = p.shorts || [];
+  p.texts = p.texts || [];
+  p.sfx_marks = p.sfx_marks || [];
   p.color = p.color || { ...S.neutral };
   S.derived = null;
+  S.selText = S.selSfx = S.pickZoom = null;
+  S.xf = null;
+  loadLogo();
   setupTopControls();
   loadMedia();
   S.view = { start: 0, span: srcDur() || 60 };
@@ -656,6 +673,8 @@ function selectSeq(id, render = true) {
   S.seq = id;
   if (S.seq !== "main" && !curShort()) S.seq = "main";
   S.sel = null;
+  S.selText = S.selSfx = S.pickZoom = null;
+  S.xf = null;
   S.seqCache = null;
   S.T = 0;
   updateSeqBadge();
@@ -693,7 +712,8 @@ function seekOut(T) {
   if (!loc) { S.pi = null; updateTC(); requestDraw(); drawPlayhead(); return; }
   S.pi = { i: loc.i, j: loc.j };
   setVideoTime(loc.src);
-  if (S.playing) applyPiece();
+  if (S.playing) { applyPiece(); syncFreeze(); }
+  S.lastT = null;
   updateTC();
   requestDraw();
   drawPlayhead();
@@ -742,9 +762,21 @@ function currentPiece() {
   return it ? it.pieces[S.pi.j] : null;
 }
 
+function syncFreeze() {
+  const pc = currentPiece(), v = video();
+  if (!S.playing || !pc) return;
+  if (pc.freeze) {
+    if (!v.paused) v.pause();
+    S.frz = performance.now() / 1000 - clamp(S.T - pc.o0, 0, pc.o1 - pc.o0);
+  } else {
+    S.frz = null;
+    if (v.paused) v.play().catch(() => {});
+  }
+}
+
 function applyPiece() {
   const pc = currentPiece(), v = video();
-  if (!pc) return;
+  if (!pc || pc.freeze) return;
   const rate = clamp(pc.speed, 0.0625, 16);
   if (Math.abs(v.playbackRate - rate) > 1e-3) v.playbackRate = rate;
   const keep = !(pc.speed < 1 && exportCfg().slowmo_audio === "pitch");
@@ -771,7 +803,10 @@ function play() {
   }
   S.playing = true;
   S.wantSrc = null;
-  v.play().catch(err => { S.playing = false; updatePlayBtn(); if (err.name !== "AbortError") toast(`Não consegui tocar: ${err.message}`, true); });
+  S.lastT = null;
+  const pc0 = S.playMode === "edit" ? currentPiece() : null;
+  if (pc0 && pc0.freeze) syncFreeze();
+  else v.play().catch(err => { S.playing = false; updatePlayBtn(); if (err.name !== "AbortError") toast(`Não consegui tocar: ${err.message}`, true); });
   updatePlayBtn();
   cancelAnimationFrame(S.raf);
   S.raf = requestAnimationFrame(loop);
@@ -780,6 +815,7 @@ function play() {
 function pause() {
   const v = video();
   S.playing = false;
+  S.frz = null;
   if (v && !v.paused) v.pause();
   const m = $("#music");
   if (m && !m.paused) m.pause();
@@ -796,8 +832,10 @@ function loop() {
     const items = seqItems();
     let it = items[S.pi.i], pc = it && it.pieces[S.pi.j];
     if (!pc) { pause(); return; }
-    let t = v.currentTime;
-    if (t >= pc.end - 0.012 || v.ended) {
+    const now = performance.now() / 1000;
+    if (pc.freeze && S.frz == null) S.frz = now - clamp(S.T - pc.o0, 0, pc.o1 - pc.o0);
+    const done = pc.freeze ? now - S.frz >= pc.o1 - pc.o0 : (v.currentTime >= pc.end - 0.012 || v.ended);
+    if (done) {
       let i = S.pi.i, j = S.pi.j + 1;
       if (j >= it.pieces.length) { i++; j = 0; }
       if (i >= items.length) {
@@ -808,11 +846,22 @@ function loop() {
       }
       const np = items[i].pieces[j];
       S.pi = { i, j };
-      if (Math.abs(np.start - t) > 0.05) v.currentTime = np.start;
+      S.frz = null;
+      if (np.freeze) {
+        if (!v.paused) v.pause();
+        if (Math.abs(v.currentTime - np.start) > 0.03) v.currentTime = np.start;
+        S.frz = now;
+      } else {
+        if (Math.abs(np.start - v.currentTime) > 0.05) v.currentTime = np.start;
+        if (v.paused) v.play().catch(() => {});
+      }
       applyPiece();
-      it = items[i]; pc = np; t = v.currentTime;
+      it = items[i]; pc = np;
     }
-    S.T = pc.o0 + clamp(t - pc.start, 0, pc.end - pc.start) / pc.speed;
+    S.T = pc.freeze ? pc.o0 + clamp(now - S.frz, 0, pc.o1 - pc.o0)
+      : pc.o0 + clamp(v.currentTime - pc.start, 0, pc.end - pc.start) / pc.speed;
+    sfxTick(S.lastT, S.T);
+    S.lastT = S.T;
     syncMusic();
   } else if (v.ended) {
     pause();
@@ -1131,13 +1180,15 @@ function drawLine(ctx, words, cx, baseline, o) {
   ctx.textBaseline = "alphabetic";
   const pass = fn => { let x = x0; words.forEach((w, i) => { fn(w, x); x += ws[i] + sp; }); };
   if (o.shadow > 0) {
-    ctx.fillStyle = ctx.strokeStyle = `rgba(0,0,0,${0.41 * (o.alpha ?? 1)})`;
-    ctx.lineWidth = o.outline * 2;
-    pass((w, x) => { ctx.strokeText(w.text, x + o.shadow, baseline + o.shadow); ctx.fillText(w.text, x + o.shadow, baseline + o.shadow); });
+    ctx.fillStyle = ctx.strokeStyle = `rgba(0,0,0,${(o.shadowAlpha ?? 0.41) * (o.alpha ?? 1)})`;
+    if (o.outline > 0) ctx.lineWidth = o.outline * 2;
+    pass((w, x) => { if (o.outline > 0) ctx.strokeText(w.text, x + o.shadow, baseline + o.shadow); ctx.fillText(w.text, x + o.shadow, baseline + o.shadow); });
   }
-  ctx.strokeStyle = `rgba(0,0,0,${o.alpha ?? 1})`;
-  ctx.lineWidth = o.outline * 2;
-  pass((w, x) => ctx.strokeText(w.text, x, baseline));
+  if (o.outline > 0) {
+    ctx.strokeStyle = `rgba(0,0,0,${o.alpha ?? 1})`;
+    ctx.lineWidth = o.outline * 2;
+    pass((w, x) => ctx.strokeText(w.text, x, baseline));
+  }
   ctx.globalAlpha = o.alpha ?? 1;
   pass((w, x) => { ctx.fillStyle = w.color || o.fill || "#fff"; ctx.fillText(w.text, x, baseline); });
   ctx.globalAlpha = 1;
@@ -1293,10 +1344,18 @@ function drawScreen() {
   }
   const sh = curShort();
   const inEdit = S.playMode === "edit" && !S.free && !!S.pi;
-  const item = inEdit ? seqItems()[S.pi.i] : null;
-  const z = item ? zoomAt(item.clip, v.currentTime) : 1;
+  const items = inEdit ? seqItems() : null;
+  const item = inEdit ? items[S.pi.i] : null;
+  const u = item ? S.T - item.o0 : 0;
+  const z = item ? zoomAt(item.clip, v.currentTime, u) : 1;
+  S.viewXf = { z: 1, x0: 0, y0: 0 };
   ctx.save();
-  if (z > 1.0005) ctx.setTransform(z, 0, 0, z, (W / 2) * (1 - z), (H / 2) * (1 - z));
+  if (z > 1.0005) {
+    const cw = W / z, ch = H / z;
+    const x0 = clamp(W * num(item.clip.zoom_x, 0.5) - cw / 2, 0, W - cw), y0 = clamp(H * num(item.clip.zoom_y, 0.5) - ch / 2, 0, H - ch);
+    ctx.setTransform(z, 0, 0, z, -x0 * z, -y0 * z);
+    S.viewXf = { z, x0, y0 };
+  }
   if (CAN_FILTER && !S.compare) ctx.filter = `url(#${S.ccId})`;
   let geo = null;
   if (sh) geo = drawShortFrame(ctx, v, W, H, sh);
@@ -1304,8 +1363,28 @@ function drawScreen() {
   if (CAN_FILTER) ctx.filter = "none";
   if (sh && geo) drawHud(ctx, v, W, H, sh, geo);
   ctx.restore();
+  if (item) {
+    // Dissolver: o último quadro do clipe anterior some por cima deste (prévia aproximada).
+    if (item.tin && item.tin.kind === "dissolve" && u < item.tin.d && S.xf && S.xf.i === S.pi.i - 1 && S.xf.seq === S.seq) {
+      ctx.globalAlpha = clamp(1 - u / item.tin.d, 0, 1);
+      ctx.drawImage(S.xf.canvas, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    const nxt = items[S.pi.i + 1];
+    if (nxt && nxt.tin && nxt.tin.kind === "dissolve" && item.o1 - S.T < 0.35) {
+      const xc = (S.xf && S.xf.canvas) || document.createElement("canvas");
+      if (xc.width !== W || xc.height !== H) { xc.width = W; xc.height = H; }
+      xc.getContext("2d").drawImage(cv, 0, 0);
+      S.xf = { i: S.pi.i, seq: S.seq, canvas: xc };
+    }
+    const [a, rgb] = dipAt(item, u);
+    if (a > 0.004) { ctx.fillStyle = `rgba(${rgb},${a.toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
+  }
   if (inEdit && sh) drawShortOverlay(ctx, W, H, sh, S.T);
   if (inEdit && !sh && exportCfg().burn_captions && (p.subtitles || []).length) drawCaptions(ctx, W, H, p.subtitles, S.T, false, {});
+  S.textHits = [];
+  if (inEdit) drawUserTexts(ctx, W, H, seqTexts(), S.T, S.textHits);
+  drawLogo(ctx, W, H, sh);
   if (sh && S.safe) drawSafe(ctx, W, H, sh.platform);
   if (S.compare) tag(ctx, W, "ANTES: sem correção de cor", "rgba(200,60,60,0.75)");
   else if (S.playMode === "source") tag(ctx, W, "ORIGINAL");
@@ -1314,8 +1393,9 @@ function drawScreen() {
 
 /* ------------------------------------------------------------- timeline */
 const TL = { ruler: 18, film: 30, wave: 18, curve: 30, lane: 22, gap: 3 };
-const CLIP_COLORS = { teaser: "#a46cf5", slow: "#4aa3ff", fast: "#3dbf7a", base: "#e8a23a", full: "#7d8796" };
+const CLIP_COLORS = { teaser: "#a46cf5", slow: "#4aa3ff", fast: "#3dbf7a", base: "#e8a23a", full: "#7d8796", freeze: "#7fd3e6" };
 function clipColor(c) {
+  if (c.freeze) return CLIP_COLORS.freeze;
   if (c.kind === "teaser") return CLIP_COLORS.teaser;
   if (+c.speed < 0.999) return CLIP_COLORS.slow;
   if (+c.speed > 1.001) return CLIP_COLORS.fast;
@@ -1324,6 +1404,7 @@ function clipColor(c) {
 }
 
 function resizeTimeline() {
+  resizeSeqbar();
   const cv = $("#timeline");
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = cv.clientWidth, h = cv.clientHeight;
@@ -1486,7 +1567,8 @@ function drawTimeline() {
     const li = lanes.get(c.id) || 0;
     const y = L.lanes + li * (TL.lane + TL.gap), h = TL.lane;
     if (y + h > H) continue;
-    const x0 = tx(c.start, W), x1 = tx(c.end, W);
+    let x0 = tx(c.start, W), x1 = tx(c.end, W);
+    if (c.freeze) { x0 -= 5; x1 = x0 + 12; }
     if (x1 < 0 || x0 > W) continue;
     const w = Math.max(2, x1 - x0);
     const col = clipColor(c);
@@ -1502,7 +1584,7 @@ function drawTimeline() {
       ctx.beginPath(); ctx.rect(x0 + 3, y, w - 6, h); ctx.clip();
       ctx.fillStyle = "#15110a";
       ctx.font = "600 11px system-ui, sans-serif";
-      let lab = `${order.get(c.id)}`;
+      let lab = `${c.freeze ? "❄" : ""}${order.get(c.id)}`;
       if (w > 44) lab += ` ${c.label || ""}`;
       if (+c.speed !== 1 && w > 70) lab += ` · ${+(+c.speed).toFixed(2)}x`;
       ctx.fillText(lab, x0 + 5, y + 15);
@@ -1534,6 +1616,7 @@ function drawPlayhead() {
   ctx.drawImage(S.tlCache, 0, 0);
   const dpr = cv.width / Math.max(1, cv.clientWidth), W = cv.clientWidth, H = cv.clientHeight;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawSeqbar();
   const x = Math.round(tx(video().currentTime || 0, W)) + 0.5;
   if (x >= 0 && x <= W) {
     ctx.strokeStyle = S.free || S.playMode === "source" ? "#f0c060" : "#ff4040";
@@ -1579,7 +1662,7 @@ function hitClip(x, y) {
   if (y < L.lanes) return null;
   const li = Math.floor((y - L.lanes) / (TL.lane + TL.gap));
   const list = curClips(), lanes = laneLayout(list);
-  const inLane = list.filter(c => (lanes.get(c.id) || 0) === li).map(c => ({ c, x0: tx(c.start, W), x1: tx(c.end, W) }));
+  const inLane = list.filter(c => (lanes.get(c.id) || 0) === li).map(c => (c.freeze ? { c, x0: tx(c.start, W) - 5, x1: tx(c.start, W) + 7 } : { c, x0: tx(c.start, W), x1: tx(c.end, W) }));
   // Dentro de um clipe (em clipes encostados, vale o lado em que o cursor está).
   let best = null;
   for (const h of inLane) {
@@ -1597,6 +1680,7 @@ function hitClip(x, y) {
   if (!best) return null;
   const { c, x0, x1 } = best;
   let part = "move";
+  if (c.freeze) return { clip: c, part };
   if (x1 - x0 <= 14) part = x < (x0 + x1) / 2 ? "start" : "end";
   else if (x - x0 < 7) part = "start";
   else if (x1 - x < 7) part = "end";
@@ -1623,6 +1707,7 @@ function bindTimeline() {
     pause();
     if (hit) {
       const c = hit.clip;
+      S.selKind = "clip";
       if (S.sel !== c.id) { S.sel = c.id; renderClips(); }
       S.drag = { kind: hit.part, id: c.id, x0: x, start: c.start, end: c.end, fx: c.fx_t, snap: snapshot(), moved: false };
       drawTimeline();
@@ -1764,9 +1849,11 @@ function splitAtCursor() {
   let c = selClip();
   if (!c || !(t > c.start + 0.1 && t < c.end - 0.1)) c = list.find(k => k.enabled !== false && t > k.start + 0.1 && t < k.end - 0.1);
   if (!c) return toast("Ponha o cursor dentro de um clipe para dividir.");
+  if (c.freeze) return toast("Quadro congelado não se divide: mude a duração dele no clipe.");
   checkpoint();
   const a = { ...c, end: +t.toFixed(3) };
   const b = { ...c, id: rid(), start: +t.toFixed(3) };
+  delete b.transition; delete b.transition_dur;
   if (c.fx_t != null) { if (c.fx_t < t) delete b.fx_t; else delete a.fx_t; }
   list.splice(list.indexOf(c), 1, a, b);
   S.sel = b.id;
@@ -1874,6 +1961,529 @@ function newShortFromClip() {
   toast("Corte vertical criado. Ajuste a duração na linha do tempo (o selo mostra se está na faixa ideal).");
 }
 
+/* ------------------------------------------------- ferramentas de edição */
+const TR_LABEL = { cut: "Corte seco", black: "Escurecer", flash: "Flash branco", dissolve: "Dissolver" };
+const TEXT_STYLE_LABEL = { outline: "Contorno", box: "Caixa", shadow: "Sombra" };
+const TEXT_ANIM_LABEL = { pop: "Pop (cresce)", fade: "Aparecer", slide: "Subir", none: "Sem animação" };
+const TEXT_PRESETS = {
+  title: { label: "Título", text: "TÍTULO", size: 0.11, y: [0.2, 0.4], style: "outline", anim: "pop", color: "#FFFFFF" },
+  hype: { label: "Destaque", text: "QUE JOGADA!", size: 0.095, y: [0.5, 0.4], style: "outline", anim: "pop", color: "#FFE500" },
+  lower: { label: "Rodapé", text: "Nome do jogador", size: 0.055, y: [0.86, 0.72], style: "box", anim: "slide", color: "#FFFFFF" },
+  cta: { label: "Inscreva-se", text: "INSCREVA-SE", size: 0.075, y: [0.82, 0.68], style: "box", anim: "pop", color: "#FFFFFF", box_color: "#E5484D" },
+};
+const LOGO_POS_LABEL = { tl: "Canto superior esquerdo", tr: "Canto superior direito", bl: "Canto inferior esquerdo", br: "Canto inferior direito" };
+
+function seqOwner() { return curShort() || P(); }
+function seqTexts(create) { const o = seqOwner(); if (!o.texts && create) o.texts = []; return o.texts || []; }
+function seqSfx(create) { const o = seqOwner(); if (!o.sfx_marks && create) o.sfx_marks = []; return o.sfx_marks || []; }
+function sfxLabel(k) { return ((S.sfx || {})[k] || {}).label || k; }
+function sfxLead(k) { return num(((S.sfx || {})[k] || {}).lead, 0); }
+function inEditCursor() {
+  if (S.playMode !== "edit" || S.free || !S.pi) { toast("Use o modo Editado com o cursor dentro de um clipe."); return false; }
+  return true;
+}
+
+/* Transições (mesma regra do render.annotate_transitions). */
+function annotateTransitions(items) {
+  let prev = null;
+  for (const it of items) {
+    it.tin = null; it.tout = null;
+    const c = it.clip, kind = c.transition;
+    if (TR_DEF[kind]) {
+      let d = num(c.transition_dur, 0) || TR_DEF[kind];
+      const L = it.o1 - it.o0;
+      const tin = { kind, first: !prev };
+      if (!prev) { if (kind === "dissolve") tin.kind = "black"; d = Math.min(d, 0.8 * L); }
+      else if (kind === "flash") d = Math.min(d, 0.8 * L);
+      else if (kind === "black") d = Math.min(d, L, prev.o1 - prev.o0);
+      else d = Math.min(d, 0.6 * L);
+      if (d >= 0.04) {
+        tin.d = d;
+        it.tin = tin;
+        if (tin.kind === "black" && !tin.first) prev.tout = { kind: "black", d };
+      }
+    }
+    prev = it;
+  }
+  return items;
+}
+function dipAt(it, u) {
+  const L = it.o1 - it.o0, tin = it.tin, tout = it.tout;
+  if (tin && (tin.kind === "black" || tin.kind === "flash")) {
+    const d = tin.first || tin.kind === "flash" ? tin.d : tin.d / 2;
+    if (u < d) return [1 - u / d, tin.kind === "flash" ? "255,255,255" : "0,0,0"];
+  }
+  if (tout && tout.kind === "black") {
+    const d = tout.d / 2;
+    if (u > L - d) return [Math.min(1, (u - (L - d)) / d), "0,0,0"];
+  }
+  return [0, "0,0,0"];
+}
+
+/* Logo (mesma regra do render.logo_box). */
+function loadLogo() {
+  const p = P();
+  S.logoImg = null;
+  if (!p.logo || !p.logo.file) { requestDraw(); return; }
+  const img = new Image();
+  img.onload = () => { if (P() === p) { S.logoImg = img; requestDraw(); } };
+  img.src = `/api/projects/${p.id}/media/logo?v=${p.logo.v || 1}`;
+}
+function logoBox(W, H, sh) {
+  const lg = P().logo;
+  if (!lg || !lg.file || lg.enabled === false || !S.logoImg) return null;
+  if ((!sh && lg.main === false) || (sh && lg.shorts === false)) return null;
+  const base = Math.min(W, H), lw = base * clamp(num(lg.size, 0.14), 0.04, 0.5);
+  const lh = lw * num(lg.height, 1) / Math.max(1, num(lg.width, 1)), m = base * 0.035;
+  let top = m, left = m, right = W - lw - m, bottom = H - lh - m;
+  if (sh) {
+    const pl = S.platforms[sh.platform] || {};
+    top = H * (pl.safe_top ?? 0.08) + m;
+    bottom = H - H * (pl.safe_bottom ?? 0.15) - lh - m;
+    right = W - W * (pl.safe_right ?? 0) - lw - m;
+  }
+  const pos = LOGO_POS_LABEL[lg.pos] ? lg.pos : "tr";
+  return { x: pos[1] === "l" ? left : right, y: pos[0] === "t" ? top : bottom, w: lw, h: lh, a: clamp(num(lg.opacity, 0.85), 0.05, 1) };
+}
+function drawLogo(ctx, W, H, sh) {
+  const b = logoBox(W, H, sh);
+  if (!b) return;
+  ctx.save();
+  ctx.globalAlpha = b.a;
+  ctx.drawImage(S.logoImg, b.x, b.y, b.w, b.h);
+  ctx.restore();
+}
+
+/* Textos livres (mesma regra do overlay.text_events). */
+function textLines(text) {
+  return String(text || "").split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 4);
+}
+function drawUserTexts(ctx, W, H, texts, T, hits) {
+  for (const t of texts || []) {
+    if (!(t.start <= T && T < t.end)) continue;
+    const lines = textLines(t.text);
+    if (!lines.length) continue;
+    const fs = Math.max(8, Math.min(W, H) * clamp(num(t.size, 0.08), 0.02, 0.3));
+    const ms = (T - t.start) * 1000, durMs = (t.end - t.start) * 1000, fo = Math.min(180, durMs / 4);
+    const anim = TEXT_ANIM_LABEL[t.anim] ? t.anim : "pop", style = TEXT_STYLE_LABEL[t.style] ? t.style : "outline";
+    let alpha = 1, scale = 1, dy = 0;
+    if (anim !== "none" && fo > 0) alpha = clamp((durMs - ms) / fo, 0, 1);
+    if (anim === "fade") alpha *= clamp(ms / Math.max(1, Math.min(220, durMs / 4)), 0, 1);
+    else if (anim === "slide") { alpha *= clamp(ms / 140, 0, 1); dy = H * 0.05 * (1 - clamp(ms / 220, 0, 1)); }
+    else if (anim === "pop") scale = popScale(ms, 0.7, 1.12, 120, 220);
+    const x = W * clamp(num(t.x, 0.5), 0, 1), y = H * clamp(num(t.y, 0.5), 0, 1) + dy;
+    setFont(ctx, fs, Math.min(W, H) / 1080);
+    const maxW = W * 0.92;
+    const rows = [];
+    for (const ln of lines) for (const r of wrapWords(ctx, ln.split(" ").map(w => ({ text: w })), maxW)) rows.push(r);
+    const sp = ctx.measureText(" ").width;
+    const widths = rows.map(r => r.reduce((a, w) => a + ctx.measureText(w.text).width, 0) + sp * (r.length - 1));
+    const bw = Math.max(...widths), bh = rows.length * fs, top = y - bh / 2;
+    const pad = style === "box" ? Math.max(4, fs / 5) : 0;
+    ctx.save();
+    if (Math.abs(scale - 1) > 1e-3) { ctx.translate(x, y); ctx.scale(scale, scale); ctx.translate(-x, -y); }
+    if (style === "box") {
+      const bc = /^#[0-9a-f]{6}$/i.test(t.box_color || "") ? t.box_color : "#000000";
+      const rgb = [1, 3, 5].map(i => parseInt(bc.slice(i, i + 2), 16)).join(",");
+      ctx.fillStyle = `rgba(${rgb},${0.75 * alpha})`;
+      rows.forEach((r, i) => ctx.fillRect(x - widths[i] / 2 - pad, top + i * fs - pad, widths[i] + 2 * pad, fs + 2 * pad));
+    }
+    const o = style === "outline" ? { outline: Math.max(2, fs / 14), shadow: Math.max(1, fs / 30) }
+      : style === "box" ? { outline: 0, shadow: 0 } : { outline: 0, shadow: Math.max(2, fs / 12), shadowAlpha: 0.69 };
+    rows.forEach((r, i) => drawLine(ctx, r, x, top + i * fs + ASC * fs, { ...o, alpha, fill: t.color || "#FFFFFF" }));
+    ctx.restore();
+    if (hits) hits.push({ id: t.id, x0: x - bw / 2 - pad - 6, y0: top - pad - 6, x1: x + bw / 2 + pad + 6, y1: top + bh + pad + 6 });
+    if (t.id === S.selText && S.tab === "text" && !S.playing) {
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = "rgba(74,163,255,0.9)";
+      ctx.lineWidth = Math.max(1, W / 600);
+      ctx.strokeRect(x - bw / 2 - pad - 4, top - pad - 4, bw + 2 * pad + 8, bh + 2 * pad + 8);
+      ctx.restore();
+    }
+  }
+}
+
+/* Efeitos sonoros: prévia ao tocar (os automáticos só aparecem no arquivo exportado). */
+function playSfx(m) {
+  const a = new Audio(`/api/sfx/${enc(m.name)}`);
+  a.volume = clamp(num(m.volume, 1) * 0.8, 0, 1);
+  a.play().catch(() => {});
+}
+function sfxTick(prevT, T) {
+  if (prevT == null || T <= prevT || T - prevT > 0.5) return;
+  for (const m of seqSfx()) {
+    const st = m.t - sfxLead(m.name);
+    if (st > prevT && st <= T) playSfx(m);
+  }
+}
+
+/* Ações das ferramentas */
+function addText(key = "title") {
+  if (!P() || P().status !== "ready" || !inEditCursor()) return;
+  const pr = TEXT_PRESETS[key] || TEXT_PRESETS.title, vert = !!curShort(), total = seqTotal();
+  const start = clamp(S.T, 0, Math.max(0, total - 0.5));
+  const t = { id: rid(), text: pr.text, start: +start.toFixed(2), end: +Math.min(total, start + 2.5).toFixed(2), x: 0.5,
+    y: pr.y[vert ? 1 : 0], size: pr.size, color: pr.color, box_color: pr.box_color || "#000000", style: pr.style, anim: pr.anim };
+  checkpoint();
+  seqTexts(true).push(t);
+  S.selText = t.id; S.selKind = "text";
+  switchTab("text");
+  changed();
+  setTimeout(() => { const el = $(`textarea[data-id="${t.id}"]`); if (el) { el.focus(); el.select(); } }, 30);
+}
+function addSfx(name) {
+  if (!P() || P().status !== "ready" || !inEditCursor()) return;
+  const m = { id: rid(), name, t: +S.T.toFixed(2), volume: 1 };
+  checkpoint();
+  seqSfx(true).push(m);
+  seqSfx().sort((a, b) => a.t - b.t);
+  S.selSfx = m.id; S.selKind = "sfx";
+  changed();
+  playSfx(m);
+  toast(`${sfxLabel(name)} em ${fmt(m.t)}. Ajuste na aba Áudio ou arrastando na faixa da sequência.`);
+}
+function freezeAtCursor() {
+  if (!P() || P().status !== "ready" || !inEditCursor()) return;
+  const it = seqItems()[S.pi.i];
+  if (!it) return;
+  const c = it.clip;
+  if (c.freeze) return toast("O cursor já está num quadro congelado.");
+  const t = clamp(video().currentTime, c.start, Math.max(c.start, c.end - 0.05));
+  const list = curClips(), idx = list.indexOf(c);
+  checkpoint();
+  const f = newClip(t, t + 0.05, { freeze: true, hold: 1.5, zoom: 1.15, zoom_ease: 0, label: "Congelado", kind: "freeze",
+    zoom_x: num(c.zoom_x, 0.5), zoom_y: num(c.zoom_y, 0.5) });
+  if (t - c.start < 0.1) list.splice(idx, 0, f);
+  else if (c.end - t < 0.1) list.splice(idx + 1, 0, f);
+  else {
+    const a = { ...c, end: +t.toFixed(3) }, b = { ...c, id: rid(), start: +t.toFixed(3) };
+    delete b.transition; delete b.transition_dur;
+    if (c.fx_t != null) { if (c.fx_t < t) delete b.fx_t; else delete a.fx_t; }
+    list.splice(idx, 1, a, f, b);
+  }
+  S.sel = f.id;
+  changed();
+  toast("Quadro congelado por 1,5 s com zoom leve. Ajuste a duração e o zoom no clipe.");
+}
+function transitionAll(id) {
+  const c = curClips().find(k => k.id === id);
+  if (!c) return;
+  checkpoint();
+  let n = 0;
+  curClips().forEach((k, i) => {
+    if (i === 0 || k.enabled === false) return;
+    k.transition = c.transition || "cut";
+    k.transition_dur = num(c.transition_dur, 0) || TR_DEF[k.transition] || 0;
+    n++;
+  });
+  changed();
+  toast(`${TR_LABEL[c.transition || "cut"]} aplicado em ${n} corte(s).`);
+}
+function delSelected() {
+  if (S.selKind === "sfx" && S.selSfx && seqSfx().some(m => m.id === S.selSfx)) {
+    checkpoint();
+    const o = seqOwner();
+    o.sfx_marks = seqSfx().filter(m => m.id !== S.selSfx);
+    S.selSfx = S.selKind = null;
+    changed();
+    return;
+  }
+  if (S.tab === "text" && S.selText && seqTexts().some(t => t.id === S.selText)) {
+    checkpoint();
+    const o = seqOwner();
+    o.texts = seqTexts().filter(t => t.id !== S.selText);
+    S.selText = null;
+    changed();
+    return;
+  }
+  if (S.sel) deleteClip(S.sel);
+}
+
+/* ------------------------------------------------- faixa da sequência editada */
+const SB = { clips: [4, 22], texts: [30, 14], sfx: [47, 10] };
+function resizeSeqbar() {
+  const cv = $("#seqbar");
+  if (!cv) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  drawSeqbar();
+}
+function sbX(t, W, total) { return 6 + t / Math.max(0.001, total) * (W - 12); }
+function sbT(x, W, total) { return clamp((x - 6) / Math.max(1, W - 12) * total, 0, total); }
+function drawSeqbar() {
+  const cv = $("#seqbar");
+  if (!cv || !cv.width || !P() || P().status !== "ready") return;
+  const ctx = cv.getContext("2d"), dpr = cv.width / Math.max(1, cv.clientWidth), W = cv.clientWidth, H = cv.clientHeight;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#101318";
+  ctx.fillRect(0, 0, W, H);
+  const items = seqItems(), total = seqTotal(items) || 1;
+  ctx.font = "600 10px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  items.forEach((it, i) => {
+    const x0 = sbX(it.o0, W, total), x1 = sbX(it.o1, W, total), [y, h] = SB.clips;
+    ctx.fillStyle = clipColor(it.clip);
+    ctx.globalAlpha = 0.85;
+    roundRect(ctx, x0 + 0.5, y, Math.max(1.5, x1 - x0 - 1), h, 3);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (it.clip.id === S.sel) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; roundRect(ctx, x0 + 1, y + 0.5, Math.max(1, x1 - x0 - 2), h - 1, 3); ctx.stroke(); }
+    if (x1 - x0 > 16) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0 + 2, y, x1 - x0 - 4, h); ctx.clip();
+      ctx.fillStyle = "#15110a";
+      const vol = it.clip.mute ? " 🔇" : num(it.clip.volume, 1) !== 1 ? ` ${Math.round(num(it.clip.volume, 1) * 100)}%` : "";
+      ctx.fillText(`${it.clip.freeze ? "❄ " : ""}${i + 1}${x1 - x0 > 60 && it.clip.label ? ` ${it.clip.label}` : ""}${vol}`, x0 + 4, y + h / 2 + 1);
+      ctx.restore();
+    }
+    if (it.tin) {
+      const sym = { black: "◐", flash: "✦", dissolve: "⧖" }[it.tin.kind] || "";
+      ctx.fillStyle = it.tin.kind === "flash" ? "#ffffff" : "#3ad1e8";
+      ctx.textAlign = "center";
+      ctx.fillText(sym, x0, y - 1 + h / 2 + 1);
+      ctx.textAlign = "left";
+    }
+  });
+  // Textos
+  const [ty, th] = SB.texts;
+  ctx.fillStyle = "#8b92a0";
+  for (const t of seqTexts()) {
+    const x0 = sbX(t.start, W, total), x1 = Math.max(x0 + 3, sbX(Math.min(t.end, total), W, total));
+    ctx.fillStyle = t.id === S.selText ? "#b993ff" : "#7a5cc7";
+    roundRect(ctx, x0, ty, x1 - x0, th, 3);
+    ctx.fill();
+    if (x1 - x0 > 18) {
+      ctx.save(); ctx.beginPath(); ctx.rect(x0 + 2, ty, x1 - x0 - 4, th); ctx.clip();
+      ctx.fillStyle = "#fff"; ctx.font = "600 9px system-ui, sans-serif";
+      ctx.fillText(`T ${textLines(t.text).join(" ")}`, x0 + 3, ty + th / 2 + 1);
+      ctx.restore();
+    }
+  }
+  // Efeitos sonoros
+  const [fy, fh] = SB.sfx;
+  for (const m of seqSfx()) {
+    const x = sbX(m.t, W, total);
+    ctx.fillStyle = m.id === S.selSfx ? "#ffd166" : "#e8a23a";
+    ctx.beginPath(); ctx.moveTo(x, fy); ctx.lineTo(x + 5, fy + fh / 2); ctx.lineTo(x, fy + fh); ctx.lineTo(x - 5, fy + fh / 2); ctx.fill();
+  }
+  if (!seqTexts().length && !seqSfx().length) {
+    ctx.fillStyle = "#5d6470"; ctx.font = "10px system-ui, sans-serif";
+    ctx.fillText("Textos e efeitos sonoros aparecem aqui (T: texto · ♪: efeito)", 8, ty + 10);
+  }
+  // Cursor
+  if (S.playMode === "edit" && !S.free) {
+    const x = Math.round(sbX(S.T, W, total)) + 0.5;
+    ctx.strokeStyle = "#ff4040"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+}
+function hitSeqbar(x, y) {
+  const cv = $("#seqbar"), W = cv.clientWidth, total = seqTotal() || 1;
+  if (y >= SB.sfx[0] - 3) {
+    let best = null;
+    for (const m of seqSfx()) { const d = Math.abs(sbX(m.t, W, total) - x); if (d <= 7 && (!best || d < best.d)) best = { kind: "sfx", m, d }; }
+    if (best) return best;
+  }
+  if (y >= SB.texts[0] - 2 && y <= SB.texts[0] + SB.texts[1] + 2) {
+    const list = seqTexts();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const t = list[i], x0 = sbX(t.start, W, total), x1 = Math.max(x0 + 3, sbX(t.end, W, total));
+      if (x >= x0 - 4 && x <= x1 + 4) return { kind: "text", t, part: x - x0 < 6 ? "start" : x1 - x < 6 ? "end" : "move" };
+    }
+  }
+  if (y <= SB.clips[0] + SB.clips[1] + 2) {
+    const it = seqItems().find(k => x >= sbX(k.o0, W, total) && x <= sbX(k.o1, W, total));
+    if (it) return { kind: "clip", it };
+  }
+  return null;
+}
+function bindSeqbar() {
+  const cv = $("#seqbar");
+  const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener("pointerdown", e => {
+    if (!P() || P().status !== "ready" || e.button !== 0) return;
+    const [x, y] = pos(e), W = cv.clientWidth, total = seqTotal() || 1, hit = hitSeqbar(x, y);
+    cv.setPointerCapture(e.pointerId);
+    pause();
+    if (S.playMode !== "edit") $("#playMode button[data-v=edit]").click();
+    if (hit && hit.kind === "text") {
+      S.selText = hit.t.id;
+      S.sbDrag = { kind: "text", part: hit.part, id: hit.t.id, x0: x, start: hit.t.start, end: hit.t.end, snap: snapshot(), moved: false };
+      if (S.tab !== "text") switchTab("text"); else renderText();
+      seekOut(hit.part === "end" ? Math.max(hit.t.start, hit.t.end - 0.05) : hit.t.start);
+    } else if (hit && hit.kind === "sfx") {
+      S.selSfx = hit.m.id; S.selKind = "sfx";
+      S.sbDrag = { kind: "sfx", id: hit.m.id, x0: x, t: hit.m.t, snap: snapshot(), moved: false };
+      seekOut(hit.m.t);
+    } else {
+      if (hit && hit.kind === "clip") S.selKind = "clip";
+      if (hit && hit.kind === "clip" && S.sel !== hit.it.clip.id) { S.sel = hit.it.clip.id; renderClips(); drawTimeline(); }
+      S.sbDrag = { kind: "scrub" };
+      seekOut(sbT(x, W, total));
+    }
+    drawSeqbar();
+  });
+  cv.addEventListener("pointermove", e => {
+    const [x, y] = pos(e), W = cv.clientWidth, total = seqTotal() || 1, d = S.sbDrag;
+    if (!d) {
+      const hit = P() && P().status === "ready" ? hitSeqbar(x, y) : null;
+      cv.style.cursor = hit && hit.kind === "text" ? (hit.part === "move" ? "grab" : "ew-resize") : hit && hit.kind === "sfx" ? "grab" : "pointer";
+      return;
+    }
+    if (d.kind === "scrub") { seekOut(sbT(x, W, total)); return; }
+    if (!d.moved && Math.abs(x - d.x0) < 3) return;
+    d.moved = true;
+    const dt = (x - d.x0) / Math.max(1, W - 12) * total;
+    const snapT = t => {
+      const thr = 6 / Math.max(1, W - 12) * total;
+      for (const c of [0, total, ...seqItems().map(k => k.o0)]) if (Math.abs(c - t) < thr) return c;
+      return t;
+    };
+    if (d.kind === "sfx") {
+      const m = seqSfx().find(k => k.id === d.id);
+      if (m) m.t = +clamp(snapT(d.t + dt), 0, total).toFixed(2);
+    } else {
+      const t = seqTexts().find(k => k.id === d.id);
+      if (!t) return;
+      const len = d.end - d.start;
+      if (d.part === "move") { const s = clamp(snapT(d.start + dt), 0, Math.max(0, total - len)); t.start = +s.toFixed(2); t.end = +(s + len).toFixed(2); }
+      else if (d.part === "start") t.start = +clamp(snapT(d.start + dt), 0, t.end - 0.2).toFixed(2);
+      else t.end = +clamp(snapT(d.end + dt), t.start + 0.2, total).toFixed(2);
+      seekOut(d.part === "end" ? Math.max(t.start, t.end - 0.05) : t.start);
+    }
+    drawSeqbar();
+  });
+  const end = () => {
+    const d = S.sbDrag;
+    S.sbDrag = null;
+    if (!d || d.kind === "scrub" || !d.moved) return;
+    pushHist(d.snap);
+    if (d.kind === "sfx") seqSfx().sort((a, b) => a.t - b.t);
+    changed();
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
+
+/* Arrastar textos e escolher o ponto do zoom direto na prévia. */
+function bindScreen() {
+  const cv = $("#screen");
+  const pos = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  const textAt = (px, py) => [...(S.textHits || [])].reverse().find(h => px >= h.x0 && px <= h.x1 && py >= h.y0 && py <= h.y1);
+  cv.addEventListener("pointerdown", e => {
+    if (!P() || P().status !== "ready" || e.button !== 0) return;
+    const [px, py] = pos(e);
+    if (S.pickZoom) {
+      const c = curClips().find(k => k.id === S.pickZoom);
+      S.pickZoom = null;
+      cv.style.cursor = "";
+      if (!c) return;
+      const xf = S.viewXf || { z: 1, x0: 0, y0: 0 };
+      checkpoint();
+      c.zoom_x = +clamp((px / xf.z + xf.x0) / cv.width, 0, 1).toFixed(4);
+      c.zoom_y = +clamp((py / xf.z + xf.y0) / cv.height, 0, 1).toFixed(4);
+      if (num(c.zoom, 1) <= 1.001) c.zoom = 1.3;
+      changed();
+      toast("Ponto do zoom definido. O zoom aproxima nesse ponto.");
+      return;
+    }
+    const hit = textAt(px, py);
+    if (!hit) return;
+    const t = seqTexts().find(k => k.id === hit.id);
+    if (!t) return;
+    pause();
+    cv.setPointerCapture(e.pointerId);
+    S.textDrag = { id: t.id, dx: px - t.x * cv.width, dy: py - t.y * cv.height, snap: snapshot(), moved: false };
+    if (S.selText !== t.id || S.tab !== "text") { S.selText = t.id; if (S.tab !== "text") switchTab("text"); else renderText(); }
+    requestDraw();
+  });
+  cv.addEventListener("pointermove", e => {
+    const [px, py] = pos(e), d = S.textDrag;
+    if (!d) {
+      cv.style.cursor = S.pickZoom ? "crosshair" : (P() && textAt(px, py) ? "move" : "");
+      return;
+    }
+    const t = seqTexts().find(k => k.id === d.id);
+    if (!t) return;
+    d.moved = true;
+    let x = clamp((px - d.dx) / cv.width, 0.02, 0.98), y = clamp((py - d.dy) / cv.height, 0.02, 0.98);
+    if (Math.abs(x - 0.5) < 0.012) x = 0.5;
+    t.x = +x.toFixed(4); t.y = +y.toFixed(4);
+    requestDraw();
+  });
+  const end = () => {
+    const d = S.textDrag;
+    S.textDrag = null;
+    if (!d || !d.moved) return;
+    pushHist(d.snap);
+    saveSoon();
+    if (S.tab === "text") renderText();
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", end);
+}
+
+/* ---------------------------------------------------------- aba Texto */
+function textCard(t) {
+  const sel = t.id === S.selText;
+  const head = `<div class="head" data-act="selText" data-id="${t.id}"><b>${esc(textLines(t.text).join(" · ") || "(vazio)")}</b>
+    <span class="muted small">${fmt(t.start)}–${fmt(t.end)}</span>
+    <button class="x" data-act="delText" data-id="${t.id}" title="Apagar">✕</button></div>`;
+  if (!sel) return `<div class="short-card">${head}</div>`;
+  const opts = (map, v) => Object.entries(map).map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("");
+  return `<div class="short-card sel">${head}<div class="fields">
+    <label class="full">Texto (Enter quebra a linha) <textarea rows="2" data-bind="text.text" data-id="${t.id}" maxlength="200">${esc(t.text)}</textarea></label>
+    <label>Início <span class="tin"><input type="text" data-bind="text.start" data-t="time" data-id="${t.id}" value="${fmt(t.start, 2)}"><button class="btn small" data-act="textIn" data-id="${t.id}" title="Começa no cursor">⇤</button></span></label>
+    <label>Fim <span class="tin"><input type="text" data-bind="text.end" data-t="time" data-id="${t.id}" value="${fmt(t.end, 2)}"><button class="btn small" data-act="textOut" data-id="${t.id}" title="Termina no cursor">⇥</button></span></label>
+    <label>Estilo <select data-bind="text.style" data-id="${t.id}">${opts(TEXT_STYLE_LABEL, t.style)}</select></label>
+    <label>Animação <select data-bind="text.anim" data-id="${t.id}">${opts(TEXT_ANIM_LABEL, t.anim)}</select></label>
+    <label>Cor do texto <input type="color" data-bind="text.color" data-id="${t.id}" value="${esc(t.color || "#FFFFFF")}"></label>
+    <label>Cor da caixa <input type="color" data-bind="text.box_color" data-id="${t.id}" value="${esc(t.box_color || "#000000")}" ${t.style === "box" ? "" : "disabled"}></label>
+    <div class="full sliders">
+      ${sliderRow("text.size", "Tamanho", 0.03, 0.2, 0.005, t.size, { def: 0.08, data: { id: t.id } })}
+      ${sliderRow("text.x", "Posição horizontal", 0, 1, 0.01, t.x, { def: 0.5, data: { id: t.id } })}
+      ${sliderRow("text.y", "Posição vertical", 0, 1, 0.01, t.y, { def: 0.5, data: { id: t.id } })}
+    </div>
+    <div class="full row gap">
+      <button class="btn small" data-act="textPos" data-id="${t.id}" data-v="0.18">Topo</button>
+      <button class="btn small" data-act="textPos" data-id="${t.id}" data-v="0.5">Centro</button>
+      <button class="btn small" data-act="textPos" data-id="${t.id}" data-v="${curShort() ? 0.7 : 0.85}">Base</button>
+      <span class="spacer"></span>
+      <button class="btn small" data-act="dupText" data-id="${t.id}">Duplicar</button>
+    </div></div></div>`;
+}
+function renderText() {
+  const el = $("#tab-text");
+  if (!el || !P() || P().status !== "ready") return;
+  const sh = curShort(), lg = P().logo;
+  const list = [...seqTexts()].sort((a, b) => a.start - b.start);
+  const presets = Object.entries(TEXT_PRESETS).map(([k, v]) => `<button class="btn small" data-act="addText" data-k="${k}">+ ${v.label}</button>`).join("");
+  let logo = `<label class="btn small file">Enviar logo (PNG transparente)<input type="file" accept=".png,.jpg,.jpeg,.webp" data-act="logoFile"></label>`;
+  if (lg && lg.file) {
+    const pos = Object.entries(LOGO_POS_LABEL).map(([k, l]) => `<option value="${k}" ${k === (lg.pos || "tr") ? "selected" : ""}>${l}</option>`).join("");
+    logo = `<div class="row gap"><img class="logo-thumb" src="/api/projects/${P().id}/media/logo?v=${lg.v || 1}" alt="">
+      <span class="small">${esc(lg.name || "logo")}</span><span class="spacer"></span>
+      <button class="btn small" data-act="delLogo">Remover</button></div>
+      <div class="sliders">
+        <label class="check"><input type="checkbox" data-bind="logo.enabled" ${lg.enabled !== false ? "checked" : ""}> Mostrar o logo</label>
+        <label class="sel-row">Posição <select data-bind="logo.pos">${pos}</select></label>
+        ${sliderRow("logo.size", "Tamanho", 0.05, 0.35, 0.01, lg.size ?? 0.14, { def: 0.14 })}
+        ${sliderRow("logo.opacity", "Opacidade", 0.1, 1, 0.05, lg.opacity ?? 0.85, { def: 0.85 })}
+        <label class="check"><input type="checkbox" data-bind="logo.main" ${lg.main !== false ? "checked" : ""}> No vídeo principal</label>
+        <label class="check"><input type="checkbox" data-bind="logo.shorts" ${lg.shorts !== false ? "checked" : ""}> Nos cortes verticais (fora da área da interface do app)</label>
+      </div>`;
+  }
+  el.innerHTML = `
+    <p class="hint">Textos da sequência <b>${esc(sh ? `${platLabel(sh.platform)}: ${sh.name}` : "Vídeo principal")}</b>. Entram no ponto do cursor; arraste na prévia para posicionar e na faixa roxa (acima da linha do tempo) para mudar o tempo. Atalho: <b>T</b>.</p>
+    <div class="row gap">${presets}</div>
+    <div class="clip-list">${list.map(textCard).join("") || '<p class="hint">Nenhum texto nesta sequência.</p>'}</div>
+    <h4>Logo / marca d'água</h4>
+    <p class="hint">Fica no vídeo inteiro, por cima de tudo. No vertical, o editor desvia da área coberta pelos botões do app.</p>
+    ${logo}`;
+}
+
 /* ------------------------------------------------------------- painéis */
 function switchTab(name) {
   S.tab = name;
@@ -1888,6 +2498,7 @@ function renderPanels() {
     return;
   }
   renderClips();
+  renderText();
   renderColor();
   renderAudio();
   renderShorts();
@@ -1922,6 +2533,13 @@ function updateSummary() { const el = $("#clipSum"); if (el) el.innerHTML = summ
 
 function clipMeta(c, i) {
   const fx = [];
+  if (c.freeze) {
+    if (+c.zoom > 1.001) fx.push(`zoom ${(+c.zoom).toFixed(2)}`);
+    if (c.transition && c.transition !== "cut") fx.push(TR_LABEL[c.transition]);
+    return `<span class="dot" style="background:${clipColor(c)}"></span>${i + 1}. ❄ quadro em ${fmt(c.start)} · ${freezeHold(c).toFixed(1)} s${fx.length ? ` · ${fx.join(" · ")}` : ""}`;
+  }
+  if (c.transition && c.transition !== "cut") fx.push(TR_LABEL[c.transition]);
+  if (c.mute) fx.push("mudo"); else if (num(c.volume, 1) !== 1) fx.push(`som ${Math.round(num(c.volume, 1) * 100)}%`);
   if (+c.speed !== 1) fx.push(`${+(+c.speed).toFixed(2)}x${+c.ramp > 0 ? " com rampa" : ""}`);
   if (+c.zoom > 1.001) fx.push(`zoom ${(+c.zoom).toFixed(2)}`);
   return `<span class="dot" style="background:${clipColor(c)}"></span>${i + 1}. ${fmt(c.start)}–${fmt(c.end)} · ${clipOutLen(c).toFixed(1)} s${fx.length ? ` · ${fx.join(" · ")}` : ""}${c.kind === "teaser" ? " · abertura" : ""}`;
@@ -1936,14 +2554,36 @@ function renderClips() {
     let edit = "";
     if (c.id === S.sel) {
       const sp = speeds.includes(+c.speed) ? speeds : [...speeds, +c.speed].sort((a, b) => a - b);
-      edit = `<div class="clip-edit">
+      const trOpts = Object.entries(TR_LABEL).map(([k, l]) => `<option value="${k}" ${(c.transition || "cut") === k ? "selected" : ""}>${l}</option>`).join("");
+      const common = `
+        <label>Transição de entrada <select data-bind="clip.transition" data-id="${c.id}">${trOpts}</select></label>
+        <label>Duração da transição (s) <input type="number" data-bind="clip.transition_dur" data-id="${c.id}" min="0.1" max="2" step="0.05" value="${num(c.transition_dur, 0) || TR_DEF[c.transition] || 0.3}" ${TR_DEF[c.transition] ? "" : "disabled"}></label>
+        <label>Ponto do zoom (horizontal) <input type="range" data-bind="clip.zoom_x" data-id="${c.id}" min="0" max="1" step="0.01" value="${num(c.zoom_x, 0.5)}"></label>
+        <label>Ponto do zoom (vertical) <input type="range" data-bind="clip.zoom_y" data-id="${c.id}" min="0" max="1" step="0.01" value="${num(c.zoom_y, 0.5)}"></label>`;
+      const audio = c.freeze ? "" : `
+        <label>Volume do som (1 = original) <input type="range" data-bind="clip.volume" data-id="${c.id}" min="0" max="2" step="0.05" value="${num(c.volume, 1)}" ${c.mute ? "disabled" : ""}></label>
+        <label class="check-inline"><input type="checkbox" data-bind="clip.mute" data-id="${c.id}" ${c.mute ? "checked" : ""}> Sem som (mudo)</label>`;
+      edit = c.freeze ? `<div class="clip-edit">
+        <label>Quadro em <input type="text" data-bind="clip.start" data-t="time" data-id="${c.id}" value="${fmt(c.start, 2)}"></label>
+        <label>Duração (s) <input type="number" data-bind="clip.hold" data-id="${c.id}" min="0.1" max="10" step="0.1" value="${freezeHold(c)}"></label>
+        <label>Zoom <input type="number" data-bind="clip.zoom" data-id="${c.id}" min="1" max="2" step="0.01" value="${+c.zoom || 1}"></label>
+        <label>Tempo do zoom (s, 0 = automático) <input type="number" data-bind="clip.zoom_ease" data-id="${c.id}" min="0" max="10" step="0.05" value="${num(c.zoom_ease, 0)}"></label>
+        ${common}
+        <div class="full row gap">
+          <button class="btn small" data-act="pickZoom" data-cid="${c.id}" title="Clique na prévia no ponto que o zoom deve aproximar">⌖ Escolher ponto na imagem</button>
+          <button class="btn small" data-act="trAll" data-cid="${c.id}" title="Usa esta transição em todos os cortes">Transição em todos</button>
+          <button class="btn small" data-act="dup" data-cid="${c.id}">Duplicar</button>
+        </div></div>` : `<div class="clip-edit">
         <label>Início <input type="text" data-bind="clip.start" data-t="time" data-id="${c.id}" value="${fmt(c.start, 2)}"></label>
         <label>Fim <input type="text" data-bind="clip.end" data-t="time" data-id="${c.id}" value="${fmt(c.end, 2)}"></label>
         <label>Velocidade <select data-bind="clip.speed" data-t="num" data-id="${c.id}">${sp.map(s => `<option value="${s}" ${+c.speed === s ? "selected" : ""}>${s}x${s < 1 ? " (lenta)" : s > 1 ? " (rápida)" : ""}</option>`).join("")}</select></label>
         <label>Rampa (s) <input type="number" data-bind="clip.ramp" data-id="${c.id}" min="0" max="2" step="0.05" value="${+c.ramp || 0}"></label>
         <label>Zoom <input type="number" data-bind="clip.zoom" data-id="${c.id}" min="1" max="2" step="0.01" value="${+c.zoom || 1}"></label>
         <label>Entrada do zoom (s) <input type="number" data-bind="clip.zoom_ease" data-id="${c.id}" min="0" max="2" step="0.02" value="${+c.zoom_ease || 0.12}"></label>
+        ${common}${audio}
         <div class="full row gap">
+          <button class="btn small" data-act="pickZoom" data-cid="${c.id}" title="Clique na prévia no ponto que o zoom deve aproximar">⌖ Ponto do zoom</button>
+          <button class="btn small" data-act="trAll" data-cid="${c.id}" title="Usa esta transição em todos os cortes">Transição em todos</button>
           <button class="btn small" data-act="impact" data-cid="${c.id}" title="Câmera lenta com rampa e zoom no lance">⚡ Impacto</button>
           <button class="btn small" data-act="clearfx" data-cid="${c.id}">Sem efeitos</button>
           <button class="btn small" data-act="dup" data-cid="${c.id}">Duplicar</button>
@@ -1967,10 +2607,11 @@ function renderClips() {
     <div class="row gap">
       <button class="btn small" data-act="addClip" title="Novo clipe de 3 s no cursor (ou duplo clique na linha do tempo)">+ Clipe</button>
       <button class="btn small" data-act="split" title="Divide o clipe no cursor (S)">Dividir</button>
+      <button class="btn small" data-act="freeze" title="Congela o quadro do cursor (F)">❄ Congelar</button>
       <button class="btn small" data-act="sort" title="Coloca os clipes em ordem cronológica">Ordem do jogo</button>
       ${S.seq === "main" ? `<button class="btn small" data-act="toShort" title="Cria um corte vertical com o clipe selecionado">→ Vertical</button>` : ""}
     </div>
-    <p class="hint">Cores: <span style="color:${CLIP_COLORS.base}">■</span> normal · <span style="color:${CLIP_COLORS.slow}">■</span> câmera lenta · <span style="color:${CLIP_COLORS.fast}">■</span> acelerado · <span style="color:${CLIP_COLORS.teaser}">■</span> abertura (gancho). A ordem da lista é a ordem do vídeo.</p>
+    <p class="hint">Cores: <span style="color:${CLIP_COLORS.base}">■</span> normal · <span style="color:${CLIP_COLORS.slow}">■</span> câmera lenta · <span style="color:${CLIP_COLORS.fast}">■</span> acelerado · <span style="color:${CLIP_COLORS.teaser}">■</span> abertura (gancho) · <span style="color:${CLIP_COLORS.freeze}">■</span> congelado. A ordem da lista é a ordem do vídeo. Clique num clipe para ver velocidade, zoom, transição e volume.</p>
     <div class="clip-list" id="clipList">${rows || '<p class="hint">Nenhum clipe. Dê um duplo clique na linha do tempo para criar.</p>'}</div>
     <h4>Marcadores</h4>
     <p class="hint">Aperte <b>M</b> para marcar o momento atual. A pré-edição sempre inclui os momentos marcados. Duplo clique no marcador (na régua) apaga.</p>
@@ -2051,13 +2692,15 @@ function renderAudio() {
       ${sl("voice_enhance", "Tratamento da voz (ruído, sibilância, presença)", 0, 2, 0.05, 1)}
       ${sl("compressor", "Compressor (segura tiros e explosões)", 0, 2, 0.05, 1)}
       ${sl("highpass", "Corte de graves (Hz)", 0, 200, 5, 30)}
-      ${sl("sfx", "Efeitos (whoosh/impacto nas câmeras lentas)", 0, 2, 0.05, 0)}
+      ${sl("sfx", "Efeitos automáticos (whoosh/impacto nas câmeras lentas)", 0, 2, 0.05, 0)}
       ${sl("fade_in", "Fade in (s)", 0, 5, 0.05, 0.15)}
       ${sl("fade_out", "Fade out (s)", 0, 10, 0.1, 1)}
       ${sl("loudness", "Volume final do vídeo principal (LUFS)", -24, -8, 0.5, -14)}
       ${sl("short_loudness", "Volume final dos verticais (LUFS)", -24, -8, 0.5, -14)}
     </div>
     <p class="hint">−14 LUFS com pico de −1 dBTP é o nível que YouTube, TikTok e Instagram usam: mais alto que isso, o app abaixa (e o limitador já teria esmagado os tiros); mais baixo, o vídeo soa fraco.</p>
+    <h4>Efeitos sonoros</h4>
+    ${sfxHtml()}
     <h4>Música</h4>
     ${m ? `<div class="box small"><b>${esc(m.name)}</b><br><span class="muted">${m.bpm ? `${Math.round(m.bpm)} BPM` : ""}${m.drop != null ? ` · drop em ${fmt(m.drop)}` : ""} · ${fmt(m.duration || 0, 0)}</span>
         <div class="sliders" style="margin-top:8px">
@@ -2073,6 +2716,22 @@ function renderAudio() {
         <p class="hint">O início sugerido alinha o drop da música com o melhor lance.</p></div>`
       : `<label class="btn small file">Adicionar música<input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.opus" data-act="musicFile"></label>
          <p class="hint">Use música livre de direitos (biblioteca de áudio do YouTube ou sons do próprio app). Música com direitos pode bloquear ou tirar a monetização do vídeo.</p>`}`;
+}
+
+function sfxHtml() {
+  const sh = curShort();
+  const names = Object.keys(S.sfx || {});
+  const opt = v => names.map(k => `<option value="${k}" ${k === v ? "selected" : ""}>${esc(sfxLabel(k))}</option>`).join("");
+  const rows = seqSfx().map(m => `<div class="sfx-row ${m.id === S.selSfx ? "sel" : ""}">
+      <input type="text" data-bind="sfx.t" data-t="time" data-id="${m.id}" value="${fmt(m.t, 2)}" title="Momento do som (o whoosh e a subida terminam aqui)">
+      <select data-bind="sfx.name" data-id="${m.id}">${opt(m.name)}</select>
+      <input type="range" data-bind="sfx.volume" data-id="${m.id}" min="0" max="2" step="0.05" value="${num(m.volume, 1)}" title="Volume">
+      <button class="x" data-act="sfxPlay" data-id="${m.id}" title="Ouvir">▶</button>
+      <button class="x" data-act="sfxGo" data-id="${m.id}" title="Ir até ele">↦</button>
+      <button class="x" data-act="delSfx" data-id="${m.id}" title="Apagar">✕</button></div>`).join("");
+  return `<p class="hint">Na sequência <b>${esc(sh ? `${platLabel(sh.platform)}: ${sh.name}` : "Vídeo principal")}</b>, no ponto do cursor. O tempo marcado é o "batida" do som: o whoosh e a subida terminam nele, o impacto começa nele.</p>
+    <div class="row gap"><select id="sfxAdd">${opt("whoosh")}</select><button class="btn small" data-act="addSfx">+ No cursor</button></div>
+    <div class="sfx-list">${rows || '<p class="hint">Nenhum efeito colocado à mão.</p>'}</div>`;
 }
 
 function renderShorts() {
@@ -2353,6 +3012,9 @@ function bindObj(root, el) {
     case "audio": return p.audio || (p.audio = {});
     case "export": return p.export || (p.export = {});
     case "clip": return curClips().find(c => c.id === el.dataset.id);
+    case "text": return seqTexts().find(t => t.id === el.dataset.id);
+    case "sfx": return seqSfx().find(m => m.id === el.dataset.id);
+    case "logo": return p.logo || null;
     case "short": return (p.shorts || []).find(s => s.id === el.dataset.sid);
     case "track": return ((p.audio || {}).tracks || [])[+el.dataset.idx];
     case "fc": {
@@ -2397,9 +3059,33 @@ function applyBind(el, commit) {
 
 function afterBind(root, key, obj, el, commit) {
   if (root === "color") { updateColorFilter(); return; }
+  if (root === "text" || root === "sfx") {
+    const total = seqTotal();
+    if (root === "text" && (key === "start" || key === "end")) {
+      obj.start = clamp(+obj.start, 0, total);
+      obj.end = clamp(+obj.end, 0, total);
+      if (obj.end - obj.start < 0.2) { if (key === "start") obj.start = Math.max(0, obj.end - 0.2); else obj.end = Math.min(total, obj.start + 0.2); }
+      if (commit) { renderText(); seekOut(obj.start); }
+    }
+    if (root === "text" && key === "style" && commit) renderText();
+    if (root === "sfx" && key === "t") { obj.t = clamp(+obj.t, 0, total); if (commit) { seqSfx().sort((a, b) => a.t - b.t); renderAudio(); } }
+    if (root === "sfx" && key === "name" && commit) playSfx(obj);
+    drawSeqbar();
+    requestDraw();
+    return;
+  }
+  if (root === "logo") { requestDraw(); return; }
+  if (root === "clip" && obj.freeze && (key === "start" || key === "end")) {
+    obj.start = clamp(+obj.start, 0, Math.max(0, srcDur() - FREEZE_SPAN));
+    obj.end = +(obj.start + FREEZE_SPAN).toFixed(3);
+  } else if (root === "clip" && (key === "transition" || key === "mute") && commit) {
+    if (key === "transition") obj.transition_dur = TR_DEF[obj.transition] || 0;
+    S.seqCache = null;
+    renderClips();
+  }
   if (root === "clip") {
     const dur = srcDur();
-    if (key === "start" || key === "end") {
+    if (!obj.freeze && (key === "start" || key === "end")) {
       obj.start = clamp(+obj.start, 0, dur);
       obj.end = clamp(+obj.end, 0, dur);
       if (obj.end - obj.start < 0.1) {
@@ -2458,6 +3144,68 @@ async function onAction(act, el, ev) {
   const cid = el.dataset.cid, sid = el.dataset.sid;
   switch (act) {
     case "addClip": addClipAt(video().currentTime); break;
+    case "freeze": freezeAtCursor(); break;
+    case "pickZoom":
+      if (cid) { S.sel = cid; S.pickZoom = cid; $("#screen").style.cursor = "crosshair"; toast("Clique na prévia no ponto que o zoom deve aproximar."); }
+      break;
+    case "trAll": transitionAll(cid); break;
+    case "addText": addText(el.dataset.k); break;
+    case "selText": {
+      if (ev.target.closest("button, input, textarea, select")) break;
+      const t = seqTexts().find(x => x.id === el.dataset.id);
+      if (!t) break;
+      S.selText = S.selText === t.id ? null : t.id;
+      renderText();
+      if (S.selText) seekOut(t.start + Math.min(0.4, (t.end - t.start) / 2));
+      break;
+    }
+    case "delText": {
+      checkpoint();
+      seqOwner().texts = seqTexts().filter(t => t.id !== el.dataset.id);
+      if (S.selText === el.dataset.id) S.selText = null;
+      changed();
+      break;
+    }
+    case "dupText": {
+      const t = seqTexts().find(x => x.id === el.dataset.id);
+      if (!t) break;
+      checkpoint();
+      const d = { ...t, id: rid(), start: +Math.min(seqTotal() - 0.2, t.end).toFixed(2), end: +Math.min(seqTotal(), t.end + (t.end - t.start)).toFixed(2) };
+      seqTexts().push(d);
+      S.selText = d.id;
+      changed();
+      seekOut(d.start);
+      break;
+    }
+    case "textIn": case "textOut": {
+      const t = seqTexts().find(x => x.id === el.dataset.id);
+      if (!t || !inEditCursor()) break;
+      checkpoint();
+      if (act === "textIn") { const len = t.end - t.start; t.start = +S.T.toFixed(2); if (t.end <= t.start + 0.2) t.end = +Math.min(seqTotal(), t.start + len).toFixed(2); }
+      else t.end = +Math.max(t.start + 0.2, S.T).toFixed(2);
+      changed();
+      break;
+    }
+    case "textPos": {
+      const t = seqTexts().find(x => x.id === el.dataset.id);
+      if (!t) break;
+      checkpoint();
+      t.y = +el.dataset.v; t.x = 0.5;
+      renderText(); requestDraw(); saveSoon();
+      break;
+    }
+    case "delLogo":
+      try { await api("DELETE", `/api/projects/${p.id}/logo`); p.logo = null; loadLogo(); renderText(); } catch (e) { toast(e.message, true); }
+      break;
+    case "addSfx": addSfx($("#sfxAdd").value); break;
+    case "sfxPlay": { const m = seqSfx().find(x => x.id === el.dataset.id); if (m) playSfx(m); break; }
+    case "sfxGo": { const m = seqSfx().find(x => x.id === el.dataset.id); if (m) { S.selSfx = m.id; S.selKind = "sfx"; seekOut(Math.max(0, m.t - 1)); drawSeqbar(); } break; }
+    case "delSfx": {
+      checkpoint();
+      seqOwner().sfx_marks = seqSfx().filter(m => m.id !== el.dataset.id);
+      changed();
+      break;
+    }
     case "split": splitAtCursor(); break;
     case "sort": sortClips(); break;
     case "toShort": if (cid) { S.sel = cid; } newShortFromClip(); break;
@@ -2588,7 +3336,7 @@ async function onAction(act, el, ev) {
 async function uploadAsset(kind, file) {
   const p = P(), fd = new FormData();
   fd.append("file", file);
-  toast(kind === "music" ? "Enviando a música e procurando a batida…" : "Enviando a LUT…", false, 20000);
+  toast({ music: "Enviando a música e procurando a batida…", lut: "Enviando a LUT…", logo: "Enviando o logo…" }[kind], false, 20000);
   try {
     const r = await api("POST", `/api/projects/${p.id}/${kind}`, fd);
     if (kind === "music") {
@@ -2598,6 +3346,11 @@ async function uploadAsset(kind, file) {
       loadMusic();
       renderAudio();
       toast(`Música pronta: ${Math.round(r.music.bpm || 0)} BPM. Início ajustado para o drop cair no melhor lance.`);
+    } else if (kind === "logo") {
+      p.logo = r.logo;
+      loadLogo();
+      renderText();
+      toast("Logo aplicado. Ajuste posição, tamanho e opacidade na aba Texto.");
     } else {
       p.lut = r.lut;
       p.color = { ...p.color, ...r.color };
@@ -2740,9 +3493,9 @@ function bindAll() {
   panel.addEventListener("change", e => {
     const el = e.target;
     if (el.dataset.act === "seq") { selectSeq(el.value); return; }
-    if (el.dataset.act === "musicFile" || el.dataset.act === "lutFile") {
+    if (el.dataset.act === "musicFile" || el.dataset.act === "lutFile" || el.dataset.act === "logoFile") {
       const f = el.files[0];
-      if (f) uploadAsset(el.dataset.act === "musicFile" ? "music" : "lut", f);
+      if (f) uploadAsset({ musicFile: "music", lutFile: "lut", logoFile: "logo" }[el.dataset.act], f);
       el.value = "";
       return;
     }
@@ -2776,6 +3529,7 @@ function bindAll() {
     if (row && !e.target.closest("input, select, button, .clip-edit")) {
       const c = curClips().find(k => k.id === row.dataset.cid);
       if (!c) return;
+      S.selKind = "clip";
       if (S.sel !== c.id) { S.sel = c.id; renderClips(); drawTimeline(); }
       seekSrc(c.start);
     }
@@ -2820,6 +3574,24 @@ function bindAll() {
   });
 
   bindTimeline();
+  bindSeqbar();
+  bindScreen();
+  $("#tools").addEventListener("click", e => {
+    const b = e.target.closest("[data-tool]");
+    if (!b || !P() || P().status !== "ready") return;
+    const k = b.dataset.tool;
+    if (k === "split") splitAtCursor();
+    else if (k === "dup") { if (S.sel) dupClip(S.sel); else toast("Selecione um clipe."); }
+    else if (k === "del") { if (S.sel || S.selText || S.selSfx) delSelected(); else toast("Selecione um clipe, texto ou efeito."); }
+    else if (k === "freeze") freezeAtCursor();
+    else if (k === "text") addText("title");
+    else if (k === "impact") { if (S.sel) impactClip(S.sel); else toast("Selecione um clipe."); }
+  });
+  $("#sfxQuick").addEventListener("change", e => {
+    const v = e.target.value;
+    e.target.value = "";
+    if (v && P() && P().status === "ready") addSfx(v);
+  });
 
   // Teclado
   document.addEventListener("keydown", e => {
@@ -2841,7 +3613,10 @@ function bindAll() {
     else if (k === "s" || k === "S") splitAtCursor();
     else if (k === "e" || k === "E") exactFrame();
     else if (k === "c" || k === "C") { if (!S.compare) cmp(true); }
-    else if ((k === "Delete" || k === "Backspace") && S.sel) { e.preventDefault(); deleteClip(S.sel); }
+    else if ((k === "Delete" || k === "Backspace") && (S.sel || S.selText || S.selSfx)) { e.preventDefault(); delSelected(); }
+    else if (k === "f" || k === "F") freezeAtCursor();
+    else if (k === "t" || k === "T") addText("title");
+    else if (k === "Escape" && S.pickZoom) { S.pickZoom = null; $("#screen").style.cursor = ""; }
     else if ((k === "d" || k === "D") && S.sel) {
       const c = selClip();
       if (c) { checkpoint(); c.enabled = c.enabled === false; changed(); }
@@ -2853,6 +3628,7 @@ function bindAll() {
   const ro = new ResizeObserver(() => { resizeScreen(); resizeTimeline(); });
   ro.observe($("#viewer"));
   ro.observe($("#timeline"));
+  ro.observe($("#seqbar"));
 }
 
 boot();

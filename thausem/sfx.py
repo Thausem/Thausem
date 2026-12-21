@@ -1,8 +1,10 @@
-"""Efeitos sonoros sintetizados (sem arquivos de terceiros): whoosh e impacto.
+"""Efeitos sonoros sintetizados (sem arquivos de terceiros).
 
 São gerados uma vez com numpy e guardados no cache do workspace. O render
-posiciona um whoosh logo antes de cada zoom/câmera lenta e um impacto no
-instante do abate (tempo já convertido para a saída).
+posiciona sozinho um whoosh antes de cada zoom/câmera lenta e um impacto no
+instante do abate; os outros (subida, pop, ding) entram onde o usuário marcar.
+O instante marcado é o "ponto de batida" do som: `LEAD` diz quanto antes dele
+o arquivo começa (o whoosh e a subida terminam no ponto marcado).
 """
 
 from __future__ import annotations
@@ -76,11 +78,47 @@ def impact(seconds: float = 0.7, seed: int = 11) -> np.ndarray:
     return x / (np.abs(x).max() + 1e-9) * 0.9
 
 
+def riser(seconds: float = 1.5, seed: int = 5) -> np.ndarray:
+    """Subida de tensão: ruído filtrado subindo de tom + tom que sobe, termina no ápice."""
+    rng = np.random.default_rng(seed)
+    n = int(SR * seconds)
+    t = np.linspace(0, 1, n)
+    noise = _bandpass_sweep(rng.standard_normal(n), 200, 6000)
+    freq = 180 * (2 ** (t * 2.2))
+    tone = np.sin(2 * np.pi * np.cumsum(freq) / SR) * 0.35
+    env = t ** 2.2 * (1 - np.clip((t - 0.97) / 0.03, 0, 1))
+    x = (noise / (np.abs(noise).max() + 1e-9) + tone) * env
+    return x / (np.abs(x).max() + 1e-9) * 0.75
+
+
+def pop(seconds: float = 0.16) -> np.ndarray:
+    """Pop curto para texto aparecendo."""
+    n = int(SR * seconds)
+    t = np.arange(n) / SR
+    freq = 900 * np.exp(-t * 28) + 260
+    x = np.sin(2 * np.pi * np.cumsum(freq) / SR) * np.exp(-t * 38)
+    return x / (np.abs(x).max() + 1e-9) * 0.7
+
+
+def ding(seconds: float = 1.1) -> np.ndarray:
+    """Sino curto (dois parciais), bom para destaque/conquista."""
+    n = int(SR * seconds)
+    t = np.arange(n) / SR
+    x = (np.sin(2 * np.pi * 1318.5 * t) + 0.5 * np.sin(2 * np.pi * 2637 * t) * np.exp(-t * 3)) * np.exp(-t * 4.5)
+    x *= np.clip(t / 0.004, 0, 1)
+    return x / (np.abs(x).max() + 1e-9) * 0.6
+
+
+SOUNDS = {"whoosh": ("Whoosh", whoosh), "impact": ("Impacto", impact), "riser": ("Subida", riser),
+          "pop": ("Pop", pop), "ding": ("Ding", ding)}
+LEAD = {"whoosh": 0.42, "impact": 0.02, "riser": 1.46, "pop": 0.0, "ding": 0.0}
+
+
 def ensure_assets(cache_dir: str | Path) -> dict[str, Path]:
     d = Path(cache_dir) / "sfx"
     d.mkdir(parents=True, exist_ok=True)
     out = {}
-    for name, fn in (("whoosh", whoosh), ("impact", impact)):
+    for name, (_label, fn) in SOUNDS.items():
         p = d / f"{name}_v{VERSION}.wav"
         if not p.exists():
             _write_wav(p, fn())
