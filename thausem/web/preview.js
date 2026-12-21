@@ -725,6 +725,8 @@ case "blur": {                                         // borrão horizontal, ma
         m.globalCompositeOperation = "multiply"; m.fillStyle = color; m.fillRect(0, 0, W, H);
         m.globalCompositeOperation = "source-over";
         ctx.drawImage(xfM, dx, dy);
+        if (dx) ctx.drawImage(xfM, dx > 0 ? 0 : W - 1, 0, 1, H, dx > 0 ? 0 : W + dx, 0, Math.abs(dx), H);     // a borda se repete, como no render
+        if (dy) ctx.drawImage(xfM, 0, 0, W, 1, 0, 0, W, dy);
       }
       ctx.globalCompositeOperation = "source-over";
       break;
