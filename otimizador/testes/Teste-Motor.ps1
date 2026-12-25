@@ -111,7 +111,9 @@ Confirmar 'desfazer sem falhas' ($u.Falhas.Count -eq 0)
 Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and (Get-Reg 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled') -eq 7)
 Confirmar 'nada mais para desfazer' (@(Get-Sessoes -ParaDesfazer).Count -eq 0)
 $depois = Fotografia
-$x = $antes -replace 'AutoGameModeEnabled=\d*', ''; $y = $depois -replace 'AutoGameModeEnabled=\d*', ''
+# O BITS alterna sozinho entre 2 e 3 conforme há downloads pendentes; o app só mexe nele se estiver em 4.
+$fora = 'AutoGameModeEnabled=\d*|BITS=[23]'
+$x = $antes -replace $fora, ''; $y = $depois -replace $fora, ''
 Confirmar 'tudo voltou exatamente ao que era' ($x -ceq $y)
 if ($x -cne $y) { Write-Host $x; Write-Host '-----'; Write-Host $y }
 
