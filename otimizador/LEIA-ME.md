@@ -12,7 +12,7 @@ O que depende de você (BIOS, cabo, driver, peça gasta) ele aponta e explica.
 3. Clique em **Reiniciar agora**. Uns 5 minutos depois de ligar, abra o app de novo para ver as medições de antes e depois.
 4. No dia a dia, clique em **Ligar Turbo** antes de jogar, ou marque **Ligar sozinho quando eu abrir um jogo** e esqueça.
 
-Os reparos (DISM, SFC, disco) podem demorar bastante. Para pular, desmarque os itens com "(demora)".
+No Windows 11 de teste, a otimização completa levou uns 8 minutos, quase todos nos reparos (DISM, SFC, disco). Para pular, desmarque os itens com "(demora)".
 
 ## O Turbo
 

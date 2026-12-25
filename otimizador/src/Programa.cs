@@ -7,7 +7,6 @@
 //   -Turbo X           ligar, desligar, automatico (liga ao abrir um jogo) ou manual
 //   -Json ARQUIVO      grava o resultado para outro programa ler
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;

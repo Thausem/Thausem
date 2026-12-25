@@ -1,6 +1,5 @@
 // Um item do catálogo: como verifica, como corrige e o que a tela mostra dele.
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 
 namespace Thausem;

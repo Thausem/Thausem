@@ -56,14 +56,6 @@ jobs:
           & $env:RUNNER_TEMP\exe\Turbo-Boost.exe -Automatico | Out-Host; $c = $LASTEXITCODE
           Get-Content C:\ProgramData\ThausemOtimizador\marcas.json -Encoding UTF8
           exit $c
-      - name: Fotos no log
-        if: always() && matrix.teste == 'Janela'
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\fotos" -Filter *.png) {
-            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream; $b.Save($m, 'Jpeg'); $t = [Convert]::ToBase64String($m.ToArray())
-            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Output "FOTO $($f.BaseName) $($t.Substring($i, [math]::Min(4000, $t.Length - $i)))" }
-          }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.teste == 'Janela'
         with:
