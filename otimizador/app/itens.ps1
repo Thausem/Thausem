@@ -678,11 +678,15 @@ function Get-Catalogo {
         }
         Aplicar = {
             Write-Andamento 'Atualizando as definições do antivírus...'
-            try { Update-MpSignature -ErrorAction Stop }
-            catch {
-                # O serviço reinicia quando atualiza a si mesmo e derruba a primeira chamada.
-                Start-Sleep -Seconds 10
-                Invoke-Programa "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" @('-SignatureUpdate') | Out-Null
+            # O Defender recusa o pedido enquanto já está se atualizando sozinho (0x80070652): espera e confere.
+            $fim = (Get-Date).AddMinutes(4)
+            while ($true) {
+                $erro = $null
+                try { Update-MpSignature -ErrorAction Stop } catch { $erro = $_.Exception.Message }
+                $m = Get-MpComputerStatus -ErrorAction SilentlyContinue
+                if ($m -and $m.AntivirusSignatureAge -le 3) { return }
+                if ((Get-Date) -gt $fim) { throw "O Defender não conseguiu se atualizar agora. Tente pelo Windows Update. $erro" }
+                Start-Sleep -Seconds 15
             }
         }
     }

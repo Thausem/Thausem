@@ -3,6 +3,7 @@ param([string]$Fotos = "$env:RUNNER_TEMP\fotos")
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'Este teste otimiza o Windows de verdade. Use apenas no CI.' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+Add-Type -Namespace Win -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
 New-Item -ItemType Directory $Fotos -Force | Out-Null
 $A = [Windows.Automation.AutomationElement]; $E = [Windows.Automation.TreeScope]
 
@@ -38,7 +39,7 @@ if ((Titulo) -notmatch 'para corrigir') { throw 'Deveria haver coisas para corri
 Clicar $bt; Start-Sleep 2; Foto '3-otimizando'
 Esperar { (Titulo) -match 'correç(ão|ões) feita' } 400 'a otimização terminar' | Out-Null
 $t = Titulo; Write-Host "Depois de otimizar: $t"; Foto '4-pronto'
-if ($t -notmatch '^Pronto') { [regex]::Matches([IO.File]::ReadAllText("$($script:PastaDados)\relatorios\ultimo.html"), '<tr><td class="falhou.*?</tr>') | ForEach-Object { Write-Host $_.Value }; throw "Esperava 'Pronto', veio: $t" }
+if ($t -notmatch '^Pronto') { [regex]::Matches([IO.File]::ReadAllText("$($script:PastaDados)\relatorios\ultimo.html"), '(?s)<tr><td class="falhou.*?</tr>') | ForEach-Object { Write-Host $_.Value }; throw "Esperava 'Pronto', veio: $t" }
 
 # Invoke num botão que abre caixa de mensagem só volta quando ela fecha: clica por outro processo.
 $j = Start-Job { param($h) Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -46,7 +47,7 @@ $j = Start-Job { param($h) Add-Type -AssemblyName UIAutomationClient, UIAutomati
     $b = $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty), 'Desfazer'))
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } -ArgumentList $janela.Current.NativeWindowHandle
 $sim = Esperar { $x = Achar $janela 'ClassNameProperty' '#32770'; if ($x) { Achar $x 'AutomationIdProperty' '6' } } 60 'a pergunta do desfazer'   # 6 = IDYES
-Foto '5-pergunta'; Clicar $sim
+Foto '5-pergunta'; [void][Win.U]::PostMessage([IntPtr]$sim.Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK
 Esperar { (Titulo) -match '^Desfeito' -and (Achar $janela 'AutomationIdProperty' 'Analisar').Current.IsEnabled } 180 'desfazer' | Out-Null
 Write-Host "Depois de desfazer: $(Titulo)"; Foto '6-desfeito'
 Remove-Job $j -Force
