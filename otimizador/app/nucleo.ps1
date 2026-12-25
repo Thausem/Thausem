@@ -229,12 +229,9 @@ function Set-Hibernacao([bool]$Ligada) {
 }
 
 $script:PlanoThausem = '7a4e5d10-5a1c-4d6e-9b1f-746861757365'
-function New-PlanoThausem($Ajustes) {
+function New-PlanoBruto($Ajustes, [string]$antes) {
     # Parte do Equilibrado, e não do "Desempenho Máximo": assim o Windows continua sabendo
     # separar núcleos rápidos e econômicos nos processadores híbridos.
-    $antes = [Otimizador.Energia]::PlanoAtivo()
-    if ((Invoke-Programa 'powercfg.exe' @('/list')) -match $script:PlanoThausem) { Invoke-Programa 'powercfg.exe' @('/delete', $script:PlanoThausem) | Out-Null }
-    Add-Historico @{ tipo = 'plano'; antes = $antes; depois = $script:PlanoThausem; criado = $true }
     Invoke-Programa 'powercfg.exe' @('/duplicatescheme', '381b4222-f694-41f0-9685-ff5bb260df2e', $script:PlanoThausem) | Out-Null
     Invoke-Programa 'powercfg.exe' @('/changename', $script:PlanoThausem, 'Thausem Desempenho', 'Criado pelo Thausem Otimizador') | Out-Null
     # Mantém os tempos de tela e de suspensão que você já usa.
@@ -245,8 +242,14 @@ function New-PlanoThausem($Ajustes) {
     foreach ($a in $Ajustes) {
         try { Invoke-Programa 'powercfg.exe' @('/setacvalueindex', $script:PlanoThausem, $a[0], $a[1], "$($a[2])") | Out-Null } catch { $sem++ }
     }
-    Invoke-Programa 'powercfg.exe' @('/setactive', $script:PlanoThausem) | Out-Null
     if ($sem) { "$sem ajustes não existem neste PC" }
+}
+function New-PlanoThausem($Ajustes) {
+    $antes = [Otimizador.Energia]::PlanoAtivo()
+    if ((Invoke-Programa 'powercfg.exe' @('/list')) -match $script:PlanoThausem) { Invoke-Programa 'powercfg.exe' @('/delete', $script:PlanoThausem) | Out-Null }
+    Add-Historico @{ tipo = 'plano'; antes = $antes; depois = $script:PlanoThausem; criado = $true }
+    New-PlanoBruto $Ajustes $antes
+    Invoke-Programa 'powercfg.exe' @('/setactive', $script:PlanoThausem) | Out-Null
 }
 
 function Set-PlanoEnergia([string]$Guid) {

@@ -1,0 +1,80 @@
+﻿# Prova do Turbo com carga de verdade. SÓ no CI.
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'Use apenas no CI.' }
+. "$PSScriptRoot\..\app\carregar.ps1"
+$falhas = 0
+function Confirmar([string]$Nome, $Ok) { if ($Ok) { Write-Host "ok    $Nome" } else { Write-Host "FALHA $Nome"; $script:falhas++ } }
+function Esperar([scriptblock]$C, [int]$S) { $f = (Get-Date).AddSeconds($S); while ((Get-Date) -lt $f) { if (& $C) { return $true }; Start-Sleep -Milliseconds 300 }; $false }
+
+# "Jogo" com janela, que conta quanto trabalho consegue fazer, e um "chrome" pesado disputando o processador.
+$pj = 'C:\Jogos\steamapps\common\Teste'; $pc = 'C:\Navegador'; New-Item -ItemType Directory $pj, $pc -Force | Out-Null
+$cod = @'
+using System; using System.IO; using System.Threading; using System.Windows.Forms; using System.Runtime.InteropServices;
+class P {
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  static long n; static double z;
+  static void T() { while (true) { double x = 1; for (int i = 1; i < 20000; i++) x += Math.Sqrt(i) / x; z = x; Interlocked.Increment(ref n); } }
+  [STAThread] static void Main(string[] a) {
+    int q = int.Parse(a[0]); for (int i = 0; i < q; i++) { var t = new Thread(T); t.IsBackground = true; t.Start(); }
+    if (a.Length < 2) { Thread.Sleep(Timeout.Infinite); return; }
+    var f = new Form(); f.Text = "Jogo de teste"; f.TopMost = true; f.WindowState = FormWindowState.Maximized;
+    var r = new System.Windows.Forms.Timer(); r.Interval = 500;
+    r.Tick += delegate { try { File.WriteAllText(a[1], Interlocked.Read(ref n).ToString()); } catch (IOException) { } keybd_event(0x12, 0, 0, IntPtr.Zero); keybd_event(0x12, 0, 2, IntPtr.Zero); SetForegroundWindow(f.Handle); };
+    r.Start(); Application.Run(f);
+  }
+}
+'@
+Add-Type -TypeDefinition $cod -ReferencedAssemblies System.Windows.Forms -OutputAssembly "$pj\jogo.exe" -OutputType WindowsApplication
+Copy-Item "$pj\jogo.exe" "$pc\chrome.exe"
+$nucleos = [Environment]::ProcessorCount; $conta = "$env:RUNNER_TEMP\conta.txt"
+function Ritmo { $a = [long][IO.File]::ReadAllText($conta); $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 8; ([long][IO.File]::ReadAllText($conta) - $a) / $t.Elapsed.TotalSeconds }
+function Prioridade($P) { "$((Get-Process -Id $P.Id).PriorityClass)" }
+
+& sc.exe config WSearch start= demand | Out-Null; Start-Service WSearch -ErrorAction SilentlyContinue
+$busca = "$((Get-Service WSearch -ErrorAction SilentlyContinue).Status)"; Write-Host "Busca do Windows: $busca"
+$plano = [Otimizador.Energia]::PlanoAtivo()
+$ruido = Start-Process "$pc\chrome.exe" -ArgumentList ($nucleos * 2) -PassThru
+$jogo = Start-Process "$pj\jogo.exe" -ArgumentList $nucleos, $conta -PassThru
+Confirmar 'jogo de teste abriu' (Esperar { Test-Path $conta } 20); Start-Sleep 2
+$sem = Ritmo
+
+# ---------- Automático: liga sozinho ao ver o jogo ----------
+Set-TurboAutomatico $true
+Confirmar 'tarefa de início criada' ("$((Get-ScheduledTask 'Thausem Turbo').Principal.RunLevel)" -eq 'Highest')
+Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 30); Start-Sleep 3
+$e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
+Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo')
+Confirmar 'jogo com prioridade maior' ((Prioridade $jogo) -eq 'AboveNormal')
+Confirmar 'navegador com prioridade menor' ((Prioridade $ruido) -eq 'BelowNormal')
+Confirmar 'plano de força total' ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem)
+if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Stopped' } 20) }
+$com = Ritmo
+Write-Host ("RESULTADO: jogo sem Turbo {0:N0}/s, com Turbo {1:N0}/s = {2:P0} do que era" -f $sem, $com, ($com / $sem))
+Confirmar 'o jogo rende pelo menos 50% mais com o processador disputado' ($com -ge 1.5 * $sem)
+$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*turbo.ps1*')
+Confirmar 'um só processo do Turbo' ($h.Count -eq 1)
+$p = Get-Process -Id $h[0].ProcessId; $c0 = $p.CPU; Start-Sleep 5; $p.Refresh()
+Write-Host ("Turbo usa {0:N0} MB e {1:N2}% de um núcleo" -f ($p.WorkingSet64 / 1MB), (100 * ($p.CPU - $c0) / 5))
+
+# ---------- Fechou o jogo: tudo volta ----------
+Stop-Process -Id $jogo.Id -Force
+Confirmar 'desliga quando o jogo fecha' (Esperar { -not (Get-EstadoTurbo).Ligado } 30)
+Confirmar 'navegador volta ao normal' ((Prioridade $ruido) -eq 'Normal')
+Confirmar 'plano volta' ([Otimizador.Energia]::PlanoAtivo() -eq $plano)
+if ($busca -eq 'Running') { Confirmar 'busca volta' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Running' } 20) }
+
+# ---------- Queda no meio: a próxima abertura conserta ----------
+Send-Turbo $true
+Confirmar 'liga pelo botão' ((Prioridade $ruido) -eq 'BelowNormal')
+$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*turbo.ps1*'); Stop-Process -Id $h[0].ProcessId -Force; Start-Sleep 1
+Confirmar 'sobra detectada e restaurada' (Repair-Turbo)
+Confirmar 'navegador e plano normais depois da queda' ((Prioridade $ruido) -eq 'Normal' -and [Otimizador.Energia]::PlanoAtivo() -eq $plano)
+
+# ---------- Manual e desinstalação ----------
+Set-TurboAutomatico $false
+Confirmar 'tarefa removida' (-not (Get-ScheduledTask 'Thausem Turbo' -ErrorAction SilentlyContinue))
+Send-Turbo $true; Send-Turbo $false
+Confirmar 'sem automático, o processo sai sozinho' (Esperar { -not (Test-TurboRodando) } 20)
+Stop-Process -Id $ruido.Id -Force
+Write-Host "Falhas: $falhas"; exit [int]($falhas -gt 0)

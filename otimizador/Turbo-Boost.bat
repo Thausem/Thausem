@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title Thausem Otimizador
+title Thausem Turbo Boost
 set "OTM_APP=%~dp0app\Otimizador.ps1"
 if not exist "%OTM_APP%" (
   echo Extraia o arquivo ZIP inteiro para uma pasta antes de abrir.

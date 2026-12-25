@@ -1,33 +1,35 @@
-﻿# Thausem Otimizador. Abra pelo Otimizar-Windows.bat.
+﻿# Thausem Turbo Boost. Abra pelo Turbo-Boost.bat.
 #   sem parâmetros   abre a janela
 #   -Analisar        só mostra o diagnóstico, no terminal
 #   -Automatico      analisa e corrige tudo que é automático, sem perguntar
 #   -Modo            seguro, profissional (padrão) ou maximo
 #   -SemReparos      com -Automatico, pula as etapas demoradas (DISM, SFC, chkdsk)
 #   -Desfazer        desfaz a última otimização
-param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer, [ValidateSet('seguro', 'profissional', 'maximo')][string]$Modo = 'profissional')
+#   -Turbo           ligar, desligar, automatico (liga ao abrir um jogo) ou manual
+param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer, [ValidateSet('seguro', 'profissional', 'maximo')][string]$Modo = 'profissional', [ValidateSet('ligar', 'desligar', 'automatico', 'manual')][string]$Turbo)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$terminal = $Analisar -or $Automatico -or $Desfazer
+$terminal = $Analisar -or $Automatico -or $Desfazer -or $Turbo
 
 function Show-Erro([string]$Texto) {
     if ($terminal) { [Console]::Error.WriteLine($Texto); return }
     Add-Type -AssemblyName PresentationFramework
-    [void][Windows.MessageBox]::Show($Texto, 'Thausem Otimizador', 'OK', 'Error')
+    [void][Windows.MessageBox]::Show($Texto, 'Thausem Turbo Boost', 'OK', 'Error')
 }
 
 $trava = $null; $dono = $false
 try {
     if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or [Environment]::OSVersion.Version.Build -lt 22000) { throw 'Este app foi feito para o Windows 11.' }
-    if (-not [Environment]::Is64BitProcess) { throw 'Abra pelo Otimizar-Windows.bat (o PowerShell de 32 bits não serve).' }
+    if (-not [Environment]::Is64BitProcess) { throw 'Abra pelo Turbo-Boost.bat (o PowerShell de 32 bits não serve).' }
     $eu = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
-    if (-not $eu.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'O app precisa de permissão de administrador. Abra pelo Otimizar-Windows.bat e clique em Sim.' }
+    if (-not $eu.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'O app precisa de permissão de administrador. Abra pelo Turbo-Boost.bat e clique em Sim.' }
     $trava = New-Object Threading.Mutex $false, 'Global\ThausemOtimizador'
     try { $dono = $trava.WaitOne(0) } catch [Threading.AbandonedMutexException] { $dono = $true }
-    if (-not $dono) { throw 'O Otimizador já está aberto.' }
+    if (-not $dono) { throw 'O app já está aberto.' }
 
     . "$PSScriptRoot\carregar.ps1"
+    if (Repair-Turbo) { Write-Verbose 'Turbo interrompido: estado normal restaurado.' }
     if (-not $terminal) {
         . "$PSScriptRoot\janela.ps1"
         Show-Janela
@@ -36,6 +38,13 @@ try {
 
     [Console]::OutputEncoding = [Text.Encoding]::UTF8
     $script:Avisar = { param($t) Write-Host "  $t" -ForegroundColor DarkGray }
+    if ($Turbo) {
+        switch ($Turbo) { 'ligar' { Send-Turbo $true } 'desligar' { Send-Turbo $false } 'automatico' { Set-TurboAutomatico $true } 'manual' { Set-TurboAutomatico $false } }
+        $e = Get-EstadoTurbo
+        Write-Host "Turbo $(if ($e.Ligado) { 'ligado' } else { 'desligado' }). Automático: $(if ($e.Automatico) { 'sim' } else { 'não' })."
+        exit 0
+    }
+    if ((Get-EstadoTurbo).Ligado) { throw 'Desligue o Turbo antes: com ele ligado, a análise veria o PC em força total.' }
     if ($Desfazer) {
         $s = @(Get-Sessoes -ParaDesfazer)
         if (-not $s.Count) { Write-Host 'Não há nada para desfazer.'; exit 0 }

@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         so: [windows-11-arm, windows-2025]   # Windows 11 de verdade (ARM) e a mesma base em x64
-        teste: [motor, janela, reparos]
+        teste: [motor, janela, turbo, reparos]
         exclude:
           - { so: windows-2025, teste: reparos }
     runs-on: ${{ matrix.so }}
@@ -32,12 +32,23 @@ jobs:
       - name: Janela (abre pelo .bat e clica)
         if: matrix.teste == 'janela'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Janela.ps1
+      - name: Turbo (jogo falso contra navegador pesado)
+        if: matrix.teste == 'turbo'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Turbo.ps1
       - name: Reparos demorados pelo terminal
         if: matrix.teste == 'reparos'
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\app\Otimizador.ps1 -Automatico
           Get-Content C:\ProgramData\ThausemOtimizador\marcas.json
           exit $LASTEXITCODE
+      - name: Fotos no log
+        if: always() && matrix.teste == 'janela'
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\fotos" -Filter *.png) {
+            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream; $b.Save($m, 'Jpeg'); $t = [Convert]::ToBase64String($m.ToArray())
+            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Output "FOTO $($f.BaseName) $($t.Substring($i, [math]::Min(4000, $t.Length - $i)))" }
+          }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.teste == 'janela'
         with:

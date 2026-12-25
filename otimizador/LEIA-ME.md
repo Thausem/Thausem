@@ -1,18 +1,36 @@
-# Thausem Otimizador
+# Thausem Turbo Boost
 
-Analisa o Windows 11, corrige o que está errado, aplica os ajustes de um técnico e **mede antes e depois**.
+Duas coisas num app só: o **Turbo**, que põe o PC em força total enquanto você joga, e a **otimização do Windows 11**, que analisa o sistema, corrige o que está errado, aplica os ajustes de um técnico e **mede antes e depois**.
 O que depende de você (BIOS, cabo, driver, peça gasta) ele aponta e explica.
 
 ## Como usar
 
 1. Se baixou em ZIP: clique com o botão direito no arquivo, **Propriedades**, marque **Desbloquear** e dê OK. Depois, **Extrair tudo**.
-2. Abra a pasta `otimizador` e dê dois cliques em **`Otimizar-Windows.bat`**. Clique em **Sim** quando o Windows pedir permissão.
-3. Quando a análise terminar, escolha o modo, passe o olho na lista e clique em **Otimizar tudo**.
+2. Abra a pasta `otimizador` e dê dois cliques em **`Turbo-Boost.bat`**. Clique em **Sim** quando o Windows pedir permissão.
+3. Na primeira vez, otimize o Windows: quando a análise terminar, escolha o modo, passe o olho na lista e clique em **Otimizar tudo**.
 4. Clique em **Reiniciar agora**. Uns 5 minutos depois de ligar, abra o app de novo para ver as medições de antes e depois.
+
+5. No dia a dia, clique em **Ligar Turbo** antes de jogar, ou marque **Ligar sozinho quando eu abrir um jogo** e esqueça.
 
 Os reparos (DISM, SFC, disco) podem demorar bastante. Para pular, desmarque os itens com "(demora)".
 
-## Os três modos
+## O Turbo
+
+Enquanto está ligado:
+
+- o processador trabalha em força total (só na tomada; em Ryzen X3D de dois blocos o plano não muda, porque pioraria);
+- o jogo ganha prioridade, e navegador, launchers, nuvem e parecidos passam para a prioridade baixa e o modo econômico;
+- busca, telemetria e downloads do Windows ficam pausados.
+
+Nada é fechado. Discord, OBS, Spotify, som, periféricos, antivírus e anticheat não são tocados. Quando o jogo fecha, ou você desliga,
+tudo volta ao que era. Se faltar luz no meio, o app devolve na próxima vez que abrir.
+
+O automático reconhece jogos da Steam, Epic, Xbox, GOG, EA, Ubisoft e Riot, e fica num ícone de raio perto do relógio.
+Ele se instala em `C:\Program Files\Thausem Otimizador` e cria a tarefa agendada "Thausem Turbo"; desmarcar a opção remove a tarefa.
+
+O ganho aparece quando algo disputa o processador com o jogo (navegador aberto, download, launcher). Com o PC já ocioso, a diferença é pequena.
+
+## Os três modos da otimização
 
 | Modo | O que inclui | Custo |
 |---|---|---|
@@ -61,6 +79,7 @@ e o app mostra também quando algo **piorou**. Ele não mede FPS: para isso, use
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Analisar                    # só o diagnóstico
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Automatico -Modo maximo     # seguro, profissional (padrão) ou maximo
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Desfazer                    # volta a última otimização
+powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Turbo ligar                 # ligar, desligar, automatico ou manual
 ```
 
 `-SemReparos` pula as etapas demoradas.
@@ -68,5 +87,5 @@ powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Desfazer           
 ## Para quem for mexer no código
 
 `app/itens.ps1` e `app/itens-pro.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
-`motor.ps1` coordena e `janela.ps1`/`janela.xaml` são a interface. Os `.ps1` precisam ser UTF-8 **com BOM**: sem ele o PowerShell 5.1 estraga os acentos.
+`motor.ps1` coordena, `turbo.cs` é o Turbo (processo separado) e `janela.ps1`/`janela.xaml` são a interface. Os `.ps1` precisam ser UTF-8 **com BOM**: sem ele o PowerShell 5.1 estraga os acentos.
 Os testes em `testes/` estragam o Windows de propósito e só rodam no CI.

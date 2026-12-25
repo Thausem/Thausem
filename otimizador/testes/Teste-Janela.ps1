@@ -29,9 +29,9 @@ function Esperar([scriptblock]$Cond, [int]$Seg, [string]$Que) {
 function Clicar($El) { $El.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
 function Titulo { (Achar $janela 'AutomationIdProperty' 'Titulo').Current.Name }
 
-& cmd.exe /c "`"$pasta\Otimizar-Windows.bat`""
+& cmd.exe /c "`"$pasta\Turbo-Boost.bat`""
 if ($LASTEXITCODE -ne 0) { throw "O .bat falhou: $LASTEXITCODE" }
-$janela = Esperar { $A::RootElement.FindFirst($E::Children, (New-Object Windows.Automation.PropertyCondition ($A::NameProperty), 'Thausem Otimizador')) } 60 'a janela abrir'
+$janela = Esperar { $A::RootElement.FindFirst($E::Children, (New-Object Windows.Automation.PropertyCondition ($A::NameProperty), 'Thausem Turbo Boost')) } 60 'a janela abrir'
 Start-Sleep 1; Foto '1-analisando'
 $bt = Esperar { $x = Achar $janela 'AutomationIdProperty' 'Otimizar'; if ($x -and $x.Current.IsEnabled) { $x } } 180 'a análise terminar'
 Write-Host "Depois da análise: $(Titulo) | $($bt.Current.Name)"; Foto '2-analisado'
@@ -55,6 +55,10 @@ Foto '5-pergunta'; [void][Win.U]::PostMessage([IntPtr]$sim.Current.NativeWindowH
 Esperar { (Titulo) -match '^Desfeito' -and (Achar $janela 'AutomationIdProperty' 'Analisar').Current.IsEnabled } 180 'desfazer' | Out-Null
 Write-Host "Depois de desfazer: $(Titulo)"; Foto '6-desfeito'
 Remove-Job $j -Force
+$tb = Achar $janela 'AutomationIdProperty' 'Turbo'; Clicar $tb
+Esperar { (Achar $janela 'AutomationIdProperty' 'TurboTitulo').Current.Name -match '^Turbo ligado' } 60 'o Turbo ligar' | Out-Null
+Start-Sleep 2; Foto '7-turbo'; Write-Host (Achar $janela 'AutomationIdProperty' 'TurboTexto').Current.Name
+Clicar $tb; Esperar { (Achar $janela 'AutomationIdProperty' 'TurboTitulo').Current.Name -eq 'Turbo desligado' } 40 'o Turbo desligar' | Out-Null
 $janela.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
 Esperar { -not @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Otimizador.ps1*').Count } 30 'o app fechar' | Out-Null
 Write-Host 'Janela: tudo certo'

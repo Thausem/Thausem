@@ -446,4 +446,4 @@ e o look de cor também ficam nesse arquivo.
 
 ## Também neste repositório
 
-[`otimizador/`](otimizador/LEIA-ME.md): app que analisa e otimiza o Windows 11, com botão de desfazer.
+[`otimizador/`](otimizador/LEIA-ME.md): Turbo Boost para Windows 11: força total durante o jogo e otimização do sistema, com botão de desfazer.

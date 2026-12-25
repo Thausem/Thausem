@@ -4,7 +4,7 @@ function Show-Janela {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     $script:J = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\janela.xaml"))
     $script:C = @{}
-    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer', 'Modos', 'ModoTexto', 'ModoSeguro', 'ModoProfissional', 'ModoMaximo') { $script:C[$n] = $script:J.FindName($n) }
+    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer', 'Modos', 'ModoTexto', 'ModoSeguro', 'ModoProfissional', 'ModoMaximo', 'Turbo', 'TurboTitulo', 'TurboTexto', 'TurboAuto', 'TurboCartao') { $script:C[$n] = $script:J.FindName($n) }
 
     # Em telas pequenas, cabe acima da barra de tarefas.
     $area = [Windows.SystemParameters]::WorkArea
@@ -34,6 +34,12 @@ function Show-Janela {
     $script:Rs.ApartmentState = 'STA'; $script:Rs.ThreadOptions = 'ReuseThread'; $script:Rs.Open()
     $script:Rs.SessionStateProxy.SetVariable('Ponte', $script:Ponte)
     $script:Tarefa = $null; $script:Fechando = $false; $script:Etapa = ''
+    $script:TurboAlvo = $null; $script:TurboLigado = $false; $script:Analisou = $false
+    $script:C.Turbo.Add_Click({ Request-Turbo (-not $script:TurboLigado) })
+    $script:C.TurboAuto.Add_Click({
+            try { Set-TurboAutomatico ([bool]$script:C.TurboAuto.IsChecked) } catch { Show-Erro $_.Exception.Message }
+            Update-Turbo
+        })
 
     $script:C.Otimizar.Add_Click({
             $ids = @($script:Linhas.Values | Where-Object { $_.PodeMarcar -and $_.Marcado } | ForEach-Object Id)
@@ -69,14 +75,59 @@ function Show-Janela {
     $script:Relogio = New-Object Windows.Threading.DispatcherTimer
     $script:Relogio.Interval = [TimeSpan]::FromMilliseconds(100)
     $script:Relogio.Add_Tick({ try { Read-Fila } catch { $script:Relogio.Stop(); Show-Erro "$($_.Exception.Message)`n$($_.InvocationInfo.PositionMessage)"; $script:Tarefa = $null; $script:J.Close() } })
-    $script:J.Add_Loaded({ $script:Relogio.Start(); Start-Trabalho 'analisar' })
+    $script:RelogioTurbo = New-Object Windows.Threading.DispatcherTimer
+    $script:RelogioTurbo.Interval = [TimeSpan]::FromMilliseconds(700)
+    $script:RelogioTurbo.Add_Tick({ try { Update-Turbo } catch { $script:TurboAlvo = $null; Show-Erro $_.Exception.Message } })
+    $script:J.Add_Loaded({ $script:Relogio.Start(); Update-Turbo; $script:RelogioTurbo.Start(); if (-not $script:TurboLigado) { Start-Trabalho 'analisar' } })
     [void]$script:J.ShowDialog()
-    $script:Relogio.Stop()
+    $script:Relogio.Stop(); $script:RelogioTurbo.Stop()
     if (-not $script:Tarefa) { $script:Rs.Dispose() }
 }
 
+# ---------- Turbo ----------
+function Request-Turbo([bool]$Ligar) {
+    if ($script:TurboAlvo) { return }
+    try {
+        if ($Ligar -and -not (Test-TurboRodando)) { Install-Turbo; Start-Process powershell.exe -WindowStyle Hidden -ArgumentList (Get-ArgumentosTurbo) }
+        $script:TurboAlvo = @{ Ligar = $Ligar; Enviado = $false; Fim = (Get-Date).AddSeconds(40) }
+    } catch { Show-Erro $_.Exception.Message }
+    Update-Turbo
+}
+function Update-Turbo {
+    $e = Get-EstadoTurbo; $a = $script:TurboAlvo
+    if ($a) {
+        if (-not $a.Enviado) {
+            $h = $null
+            if ([Threading.EventWaitHandle]::TryOpenExisting("Global\ThausemTurbo.$(if ($a.Ligar) { 'Ligar' } else { 'Desligar' })", [ref]$h)) { [void]$h.Set(); $h.Dispose(); $a.Enviado = $true }
+        }
+        if ($e.Ligado -eq $a.Ligar) { $script:TurboAlvo = $a = $null }
+        elseif ((Get-Date) -gt $a.Fim) { $script:TurboAlvo = $null; throw 'O Turbo não respondeu. Tente de novo; se repetir, reinicie o PC.' }
+    }
+    $mudou = $script:TurboLigado -ne $e.Ligado; $script:TurboLigado = $e.Ligado
+    $laranja = (New-Object Windows.Media.BrushConverter).ConvertFrom($(if ($e.Ligado) { '#FF8A3D' } else { '#2A3040' }))
+    $script:C.TurboCartao.BorderBrush = $laranja
+    $script:C.Turbo.IsEnabled = -not $a
+    $script:C.Turbo.Content = if ($a) { if ($a.Ligar) { 'Ligando...' } else { 'Desligando...' } } elseif ($e.Ligado) { 'Desligar Turbo' } else { 'Ligar Turbo' }
+    $script:C.TurboAuto.IsChecked = $e.Automatico
+    $script:C.TurboTitulo.Text = if ($e.Ligado) { "Turbo ligado$(if ($e.Nome) { ": $($e.Nome)" })" } else { 'Turbo desligado' }
+    $script:C.TurboTexto.Text = if ($e.Ligado) {
+        $p = @(); if ($e.Plano) { $p += 'processador em força total' }
+        $p += Format-Conta $e.Processos 'programa fora do caminho' 'programas fora do caminho'
+        $p += Format-Conta $e.Servicos 'serviço do Windows pausado' 'serviços do Windows pausados'
+        $t = $p -join ', '; $t.Substring(0, 1).ToUpper() + $t.Substring(1) + '. Tudo volta ao normal quando desligar.'
+    } else { 'Põe o PC em força total durante o jogo: processador no máximo, navegador e launchers fora do caminho, Windows quieto. Não fecha nada.' }
+    if ($mudou -and -not $script:Tarefa) {
+        if ($e.Ligado) { foreach ($b in 'Otimizar', 'Analisar', 'Desfazer') { $script:C[$b].IsEnabled = $false } }
+        elseif ($script:Analisou) { Update-Botao; $script:C.Analisar.IsEnabled = $true; $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0 }
+        else { Start-Trabalho 'analisar' }
+    }
+    if ($e.Ligado -and -not $script:Tarefa -and -not $script:Analisou) {
+        $script:C.Titulo.Text = 'Otimização do Windows'; $script:C.Barra.IsIndeterminate = $false; $script:C.Andamento.Text = 'Desligue o Turbo para analisar e otimizar o Windows.'
+    }
+}
+
 function Start-Trabalho([string]$Etapa, [string[]]$Ids = @()) {
-    if ($script:Tarefa) { return }
+    if ($script:Tarefa -or $script:TurboLigado) { return }
     $script:Etapa = $Etapa; $script:Ponte.Parar = $false
     if ($Etapa -ne 'otimizar') { foreach ($l in $script:Listas.Values) { $l.Clear() }; $script:Linhas.Clear(); Update-Grupos }
     foreach ($b in 'Otimizar', 'Analisar', 'Desfazer', 'Relatorio') { $script:C[$b].IsEnabled = $false }
@@ -197,12 +248,13 @@ function Update-Grupos {
 }
 function Update-Botao {
     $n = @($script:Linhas.Values | Where-Object { $_.PodeMarcar -and $_.Marcado }).Count
-    $script:C.Otimizar.IsEnabled = $n -gt 0 -and -not $script:Tarefa
+    $script:C.Otimizar.IsEnabled = $n -gt 0 -and -not $script:Tarefa -and -not $script:TurboLigado
     $script:C.Otimizar.Content = if ($n) { "Otimizar tudo ($n)" } else { 'Nada marcado' }
 }
 
 function Show-Fim($v) {
-    $script:C.Resumo.Text = "$($v.Windows)`n$($v.Pc)"
+    $script:Analisou = $true
+    $script:C.Resumo.Text = "$($v.Windows). $($v.Pc)"
     foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $l.Grupo -in 'corrigir', 'opcional' }
     foreach ($b in 'Analisar', 'Relatorio', 'Modos') { $script:C[$b].IsEnabled = $true }
     $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
