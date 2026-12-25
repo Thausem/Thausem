@@ -20,7 +20,8 @@ Enquanto está ligado:
 
 - o processador trabalha em força total (só na tomada; em Ryzen X3D de dois blocos o plano não muda, porque pioraria);
 - navegador, launchers, nuvem e parecidos passam para a prioridade baixa e o modo econômico, então o jogo passa na frente. O processo do jogo não é tocado;
-- busca, telemetria e downloads do Windows ficam pausados.
+- busca, telemetria e downloads do Windows ficam pausados;
+- o relógio do Windows trabalha a 0,5 ms, para quadros mais regulares.
 
 Nada é fechado. Discord, OBS, Spotify, som, periféricos, antivírus e anticheat não são tocados. Quando o jogo fecha, ou você desliga,
 tudo volta ao que era. Se faltar luz no meio, o app devolve na próxima vez que abrir.
@@ -58,6 +59,7 @@ Se você tem o **FACEIT**, a virtualização de segurança não vem marcada, por
 - **Jogos e tela:** Hz do monitor (com confirmação de 20 s), Modo de Jogo, jogos em janela, HAGS, interrupções da placa, Resizable BAR e Smart Access Memory, slot, driver, MPO, gravação, mouse.
 - **Inicialização:** cada programa que abre com o Windows, inicialização rápida, reinício pendente.
 - **Rede:** economia da placa, limite durante áudio, ajuste automático, Nagle, cabo, estabilidade até o roteador, DNS.
+- **Tweaks avançados:** temporizador preciso, Fault Tolerant Heap, troca do driver AMD pelo Windows Update, captura da Game Bar, USB que dorme, moderação de interrupções da rede, gravadores de diagnóstico, nomes 8.3, tempo para desligar, destaques da busca, Chrome em segundo plano.
 - **Limpeza, apps de fábrica e reparos:** temporários, instaladores antigos, apps que vêm com o Windows, DISM, SFC, erros no disco.
 - **Saúde e segurança:** discos, memória sem XMP, um pente só, programas pesados, dispositivos com erro, telas azuis, bateria, versão, atualizações, antivírus, firewall, Secure Boot e TPM.
 
@@ -81,6 +83,8 @@ e o app mostra também quando algo **piorou**. Ele não mede FPS: para isso, use
 - **Não muda nada nos jogos.**
 - **Não desliga o SysMain** nem "limpa a RAM": memória livre não acelera nada, e o Windows a usa para abrir programas mais rápido.
 - **Não força temporizadores** (`useplatformclock`, `disabledynamictick`): em processadores atuais costumam piorar. Se achar, desfaz.
+- **Não força o driver NVMe nativo**: a Microsoft bloqueou o truque, e ele pode impedir o PC de iniciar no modo de segurança.
+- **Não aplica mitos:** `DisablePagingExecutive`, `LargeSystemCache`, `IRQ8Priority`, prioridade de tempo real, desligar o IPv6, "liberar 20% da internet" (QoS), núcleos no msconfig, prioridade fixa por jogo. Não mudam nada no Windows 11 ou pioram.
 - **Não limpa o registro** nem o cache de shaders (isso causa travadinhas nos jogos).
 - **Não faz overclock** nem mexe na BIOS. O XMP/EXPO, que costuma render mais que qualquer ajuste do Windows, só pode ser ligado lá; o app avisa se estiver desligado.
 
@@ -97,6 +101,6 @@ powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Turbo ligar        
 
 ## Para quem for mexer no código
 
-`app/itens.ps1`, `app/itens-pro.ps1` e `app/itens-extremo.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
+`app/itens.ps1`, `app/itens-pro.ps1`, `app/itens-extremo.ps1` e `app/itens-tweaks.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
 `motor.ps1` coordena, `turbo.cs` é o Turbo (processo separado) e `janela.ps1`/`janela.xaml` são a interface. Os `.ps1` precisam ser UTF-8 **com BOM**: sem ele o PowerShell 5.1 estraga os acentos.
 Os testes em `testes/` estragam o Windows de propósito e só rodam no CI.

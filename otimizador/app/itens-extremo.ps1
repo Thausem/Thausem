@@ -7,6 +7,7 @@ $script:PesoFps = @{
     modo = 'medio'; planopro = 'medio'; memint = 'medio'; virtual = 'medio'; hags = 'medio'; gamemode = 'medio'; gravacao = 'medio'; janela = 'medio'; nvidia = 'medio'; driver = 'medio'; pesados = 'medio'
     throttling = 'estavel'; mmcss = 'estavel'; quantum = 'estavel'; msi = 'estavel'; limiterede = 'estavel'; defenderleve = 'estavel'; defenderjogos = 'estavel'
     segundoplano = 'estavel'; edgefundo = 'estavel'; tarefas = 'estavel'; pagefile = 'estavel'; servextremo = 'estavel'; servinuteis = 'estavel'; indexacao = 'estavel'
+    timer = 'estavel'; fth = 'estavel'; gamebar = 'estavel'; usbenergia = 'estavel'; latenciarede = 'estavel'; driverupdate = 'estavel'
 }
 function Get-PesoFps([string]$Id) { if ($Id -like 'hz:*') { 'alto' } else { "$($script:PesoFps[$Id])" } }
 

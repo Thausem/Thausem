@@ -48,6 +48,9 @@ Confirmar 'tarefa de início criada' ("$((Get-ScheduledTask 'Thausem Turbo').Pri
 Add-Type -Namespace Tst -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out int p);'
 # No Windows 11 do CI a tela de boas-vindas cobre tudo e nenhum programa consegue ser a janela ativa: ali só dá para provar o botão.
 function JanelaAtiva { $p = 0; [void][Tst.U]::GetWindowThreadProcessId([Tst.U]::GetForegroundWindow(), [ref]$p); $p }
+Add-Type -Namespace Tst -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtQueryTimerResolution(out uint min, out uint max, out uint atual);'
+function Relogio { $a = [uint32]0; $b = [uint32]0; $c = [uint32]0; [void][Tst.N]::NtQueryTimerResolution([ref]$a, [ref]$b, [ref]$c); $c / 10000 }
+$relogio0 = Relogio
 $naFrente = Esperar { (JanelaAtiva) -eq $jogo.Id } 20
 if ($naFrente) { Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 30) } else { Write-Host 'PULADO: ligar sozinho (o jogo falso não chegou à frente)'; Send-Turbo $true }
 Start-Sleep 3
@@ -56,6 +59,7 @@ $e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
 if ($naFrente) { Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo') }
 Confirmar 'não toca no processo do jogo' ((Prioridade $jogo) -eq 'Normal')
 Confirmar 'navegador com prioridade menor' ((Prioridade $ruido) -eq 'BelowNormal')
+Write-Host "Relógio: $relogio0 ms antes, $(Relogio) ms com Turbo"; Confirmar 'relógio de 0,5 ms' ((Relogio) -le 0.55)
 Confirmar 'plano de força total' ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem)
 Write-Host "Busca agora: $((Get-Service WSearch -ErrorAction SilentlyContinue).Status), pode parar: $((Get-Service WSearch -ErrorAction SilentlyContinue).CanStop)"; Get-Content (Join-Path $script:PastaDados 'turbo.txt') | Where-Object { $_ -match '^(servico|plano)' }
 if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Stopped' } 20) }

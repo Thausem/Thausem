@@ -274,6 +274,13 @@ function Set-Recurso([string]$Nome, [bool]$Ligado) {
     Add-Historico @{ tipo = 'recurso'; nome = $Nome; antes = (-not $Ligado); depois = $Ligado }
     Set-RecursoBruto $Nome $Ligado
 }
+function Set-EconomiaUsbBruta([string]$Dispositivo, [bool]$Ligada) {
+    Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction Stop | Where-Object { $_.InstanceName -eq $Dispositivo -and $_.Enable -ne $Ligada } | Set-CimInstance -Property @{ Enable = $Ligada } -ErrorAction Stop
+}
+function Set-EconomiaUsb([string]$Dispositivo, [bool]$Ligada) {
+    Add-Historico @{ tipo = 'usb'; dispositivo = $Dispositivo; antes = (-not $Ligada); depois = $Ligada }
+    Set-EconomiaUsbBruta $Dispositivo $Ligada
+}
 function Add-ExclusaoDefender([string]$Pasta) {
     Add-Historico @{ tipo = 'exclusao'; pasta = $Pasta }
     Add-MpPreference -ExclusionPath $Pasta -ErrorAction Stop
@@ -362,6 +369,7 @@ function Undo-Registro($r) {
             if ($m -and $m.Hz -ne $r.antes) { [Otimizador.Tela]::DefinirHz($r.dispositivo, $r.antes) }
         }
         'recurso' { Set-RecursoBruto $r.nome $r.antes }
+        'usb' { Set-EconomiaUsbBruta $r.dispositivo $r.antes }   # se o dispositivo foi desconectado, não há o que fazer
         'exclusao' { Remove-MpPreference -ExclusionPath $r.pasta -ErrorAction Stop }
         'boot' { Invoke-Programa 'bcdedit.exe' @('/set', '{current}', $r.nome, $r.antes) | Out-Null }
         'tcp' { Set-NetTCPSetting -SettingName Internet -AutoTuningLevelLocal $r.antes -ErrorAction Stop }

@@ -695,4 +695,5 @@ function Get-Catalogo {
 
     Get-CatalogoPro
     Get-CatalogoExtremo
+    Get-CatalogoTweaks
 }

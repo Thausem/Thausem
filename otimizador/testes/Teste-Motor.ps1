@@ -49,12 +49,13 @@ function Fotografia {
         servicos = ($script:ServicosEssenciais | ForEach-Object { "$($_[0])=$(Get-InicioServico $_[0])" }) -join ','
         boot = ((& bcdedit.exe /enum '{current}') -match '^(numproc|useplatformclock)') -replace '\s+', ' ' -join ','
         tarefa = "$((Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag).State)"
+        usb = @(Get-UsbComEconomia).Count
         recursos = (@(Get-RecursosVirtuais) | ForEach-Object FeatureName) -join ','
         exclusoes = $(try { @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Sort-Object) -join ',' } catch { 'n/d' })
         servicos2 = (@($script:ServicosDispensaveis | ForEach-Object { $_[0] }) + @($script:ServicosExtremo | ForEach-Object { $_[0] }) + 'NahimicService', 'Spooler', 'WSearch' | ForEach-Object { "$_=$(Get-InicioServico $_)" }) -join ','
         tarefas = (@($script:TarefasDispensaveis | ForEach-Object { Get-ScheduledTask -TaskPath $_[0] -TaskName $_[1] -ErrorAction SilentlyContinue }) | ForEach-Object { "$($_.TaskName)=$($_.State -ne 'Disabled')" }) -join ','
         planos = @((& powercfg.exe /list) -match 'Thausem').Count
-        rede = (@(Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -in $script:EconomiaPlaca) | ForEach-Object { "$($_.Name)/$($_.RegistryKeyword)=$($_.RegistryValue)" }) -join ','
+        rede = (@(Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -in ($script:EconomiaPlaca + $script:LatenciaRede)) | ForEach-Object { "$($_.Name)/$($_.RegistryKeyword)=$($_.RegistryValue)" }) -join ','
         defender = $(try { $p = Get-MpPreference -ErrorAction Stop; "$($p.ScanAvgCPULoadFactor)/$($p.EnableLowCpuPriority)" } catch { 'n/d' })
         compressao = $(try { "$((Get-MMAgent).MemoryCompression)" } catch { 'n/d' })
         hibernacao = Test-Path 'C:\hiberfil.sys'
@@ -88,6 +89,7 @@ Confirmar 'modo seguro não inclui profissional' ('planopro' -notin (Get-IdsAuto
 Confirmar 'modo profissional não inclui máximo' ('svchost' -notin (Get-IdsAutomaticos 'profissional'))
 Confirmar 'só o Extremo tira proteções' (-not @(Get-IdsAutomaticos 'maximo' | Where-Object { $_ -in 'memint', 'virtual', 'defenderjogos', 'servextremo' }).Count)
 Confirmar 'detecta serviços do Extremo' ((Ver 'servextremo').Estado -eq 'pendente' -and (Ver 'servextremo').Nivel -eq 'extremo')
+foreach ($e in 'timer', 'fth', 'driverupdate', 'gamebar', 'nomescurtos', 'desligarrapido', 'distracoes') { Confirmar "tweak $e tem resposta ($((Ver $e).Estado): $((Ver $e).Atual))" ((Ver $e).Estado -in 'pendente', 'ok', 'na') }
 Confirmar 'Spectre nunca vem marcado' ('spectre' -notin (Get-IdsAutomaticos 'extremo'))
 Confirmar 'Discord só sai no Extremo' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'extremo')
 Confirmar 'anticheat não é tocado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')

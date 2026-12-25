@@ -16,9 +16,19 @@ $script:AjustesPlano = @(
     @($script:SubCpu, 'be337238-0d82-4146-a960-4f3749d470c7', 2),     # turbo agressivo
     @('501a4d13-42af-4429-9fd1-a8218c268e20', 'ee12f906-d277-404b-b6da-e5fa1a576df5', 0),   # PCI Express sem economia
     @('2a737441-1930-4402-8d77-b2bebba308a3', '48e6b7a6-50f5-4782-a5d4-53bb8f07e226', 0),   # USB sem suspensão
+    @('2a737441-1930-4402-8d77-b2bebba308a3', 'd4e98f31-5ffe-4ce1-be31-1b38b384c009', 0),   # USB 3 sem economia
+    @($script:SubCpu, '94d3a615-a899-4ac5-ae2b-e4d8f634367f', 1),     # ventoinha acelera antes de o processador reduzir
+    @('238c9fa8-0aad-41ed-83f4-97be242c8f20', 'bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d', 0),   # tarefas não acordam o PC
     @('19cbb8fa-5279-450e-9fac-8a3d5fedd0c1', '12bbebe6-58d6-4636-95bb-3217ef867c1a', 0),   # Wi-Fi no máximo
     @('0012ee47-9041-4b5d-9b77-535fba8b1442', '6738e2c4-e8a5-4a42-b16a-e040e769756e', 0)    # disco não dorme
 )
+
+# Plano criado por uma versão anterior do app pode não ter todos os ajustes.
+function Get-AjustesQueFaltam {
+    foreach ($a in $script:AjustesPlano) {
+        try { if ([Otimizador.Energia]::ValorNaTomada($script:PlanoThausem, $a[0], $a[1]) -ne $a[2]) { , $a } } catch { Write-Verbose 'Ajuste não existe neste PC' }
+    }
+}
 
 # Serviço, início desejado (4 = desligado, 3 = só quando precisar), o que é
 $script:ServicosDispensaveis = @(
@@ -88,9 +98,11 @@ function Get-CatalogoPro {
         Porque = 'Plano próprio: núcleos sempre acordados, turbo agressivo, e PCI Express, USB, Wi-Fi e disco sem economia. Vale só na tomada. Gasta um pouco mais de luz e esquenta mais.'
         Verificar = {
             if ($script:PC.X3DDuplo) { return Res 'na' 'Seu Ryzen X3D de dois blocos rende mais no Equilibrado, que põe os jogos no bloco certo' }
-            if ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem) { Res 'ok' 'Ativo' } else { Res 'pendente' 'Usando um plano genérico do Windows' }
+            if ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem) { $n = @(Get-AjustesQueFaltam).Count; if ($n) { Res 'pendente' "Ativo, com $(Format-Conta $n 'ajuste novo' 'ajustes novos') para incluir" } else { Res 'ok' 'Ativo' } } else { Res 'pendente' 'Usando um plano genérico do Windows' }
         }
-        Aplicar = { New-PlanoThausem $script:AjustesPlano }
+        Aplicar = {
+            if ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem) { foreach ($a in @(Get-AjustesQueFaltam)) { Set-ValorEnergia $a[0] $a[1] $a[2] } } else { New-PlanoThausem $script:AjustesPlano }
+        }
     }
     New-ItemReg 'throttling' 'Processador e núcleo' $mesa 'Limitação de energia por programa' 'O Windows segura a velocidade de programas que considera "de fundo", e às vezes erra o alvo (gravadores, Discord, servidores de jogo).' 'Desligada' 'Ligada' @(, @('HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling', 'PowerThrottlingOff', 1, 'DWord', 0))
     New-ItemReg 'mmcss' 'Processador e núcleo' 'pro' 'Prioridade de jogos e áudio' 'Reserva 10% do processador para tarefas de fundo em vez de 20% e sobe a prioridade de jogos que usam o agendador multimídia. Efeito pequeno.' 'Jogos na frente' 'Padrão do Windows' @(

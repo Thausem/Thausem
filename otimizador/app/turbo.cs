@@ -39,6 +39,8 @@ namespace Otimizador
         [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint c);
         [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS s);
         [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        [DllImport("ntdll.dll")] static extern int NtSetTimerResolution(uint desejado, bool ligar, out uint atual);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
         [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr r, out IntPtr g);
@@ -130,11 +132,20 @@ namespace Otimizador
             foreach (var p in Process.GetProcesses()) using (p) if (p.Id != jogo && Fundo.IsMatch(p.ProcessName)) Rebaixar(p.Id);
         }
 
+        // Relógio de 0,5 ms enquanto joga. Vale para o PC todo se o item "Temporizador preciso" estiver aplicado.
+        static void Relogio(bool ligar)
+        {
+            // O Windows 11 ignora o pedido de programas sem janela visível, a menos que eles digam que não querem isso.
+            var e = new ESTADO_ENERGIA { Versao = 1, Controle = ligar ? 4u : 0u, Estado = 0 };
+            SetProcessInformation(GetCurrentProcess(), 4, ref e, (uint)Marshal.SizeOf(typeof(ESTADO_ENERGIA)));
+            uint atual; NtSetTimerResolution(5000, ligar, out atual);
+        }
+
         static void Ligar(string nome, int jogo)
         {
             if (Ligado) return;
             _plano = ""; _nome = nome; _desde = DateTime.Now; _parados.Clear(); _itens.Clear(); Ligado = true;
-            Salvar();
+            Salvar(); Relogio(true);
             if (NaTomada() && !X3DDuplo())
             {
                 string atual = PlanoAtivo(), novo = PlanoExiste(PlanoThausem) ? PlanoThausem : AltoDesempenho;
@@ -170,7 +181,7 @@ namespace Otimizador
                 }
                 catch (Exception) { }
             }
-            Ligado = false; _itens.Clear(); _parados.Clear(); _plano = "";
+            Relogio(false); Ligado = false; _itens.Clear(); _parados.Clear(); _plano = "";
             File.Delete(_arquivo);
         }
         // Chamado quando o app abre e o Turbo não está rodando: conserta o que uma queda de luz deixou pela metade.
