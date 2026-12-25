@@ -5,6 +5,7 @@ if (-not ('Otimizador.Linha' -as [type])) { Add-Type -TypeDefinition ([IO.File]:
 . "$PSScriptRoot\nucleo.ps1"
 . "$PSScriptRoot\itens.ps1"
 . "$PSScriptRoot\itens-pro.ps1"
+. "$PSScriptRoot\itens-fps.ps1"
 . "$PSScriptRoot\medidas.ps1"
 . "$PSScriptRoot\motor.ps1"
 . "$PSScriptRoot\turbo-controle.ps1"

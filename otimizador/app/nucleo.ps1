@@ -266,6 +266,21 @@ function Set-ValorEnergia([string]$Sub, [string]$Conf, [int]$Valor) {
     Invoke-Programa 'powercfg.exe' @('/setacvalueindex', $plano, $Sub, $Conf, "$Valor") | Out-Null
     Invoke-Programa 'powercfg.exe' @('/setactive', $plano) | Out-Null
 }
+# ---------- Opções em arquivo de jogo, no formato "nome" "valor" ----------
+function Get-OpcaoTexto([string]$Texto, [string]$Opcao) { if ($Texto -match "`"$([regex]::Escape($Opcao))`"\s+`"([^`"]*)`"") { $Matches[1] } }
+function Set-OpcaoTextoBruta([string]$Arquivo, [string]$Opcao, [string]$Valor) {
+    # Atalho no lugar do arquivo faria o app, que é administrador, escrever em outro lugar.
+    if ((Get-Item -LiteralPath $Arquivo -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "O arquivo é um atalho: $Arquivo" }
+    $b = [IO.File]::ReadAllBytes($Arquivo); $bom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+    $t = [regex]::Replace([IO.File]::ReadAllText($Arquivo), "(`"$([regex]::Escape($Opcao))`"\s+`")[^`"]*(`")", "`${1}$Valor`${2}")
+    [IO.File]::WriteAllText($Arquivo, $t, (New-Object Text.UTF8Encoding $bom))
+}
+function Set-OpcaoTexto([string]$Arquivo, [string]$Opcao, [string]$Valor, [string]$Jogo) {
+    $antes = Get-OpcaoTexto ([IO.File]::ReadAllText($Arquivo)) $Opcao
+    if ($null -eq $antes) { return }   # nunca cria opção que o jogo não escreveu
+    Add-Historico @{ tipo = 'opcaojogo'; arquivo = $Arquivo; nome = $Opcao; antes = $antes; depois = $Valor; jogo = $Jogo }
+    Set-OpcaoTextoBruta $Arquivo $Opcao $Valor
+}
 function Set-Hz([string]$Dispositivo, [int]$Antes, [int]$Hz) {
     Add-Historico @{ tipo = 'monitor'; dispositivo = $Dispositivo; antes = $Antes; depois = $Hz }
     [Otimizador.Tela]::DefinirHz($Dispositivo, $Hz)
@@ -348,6 +363,14 @@ function Undo-Registro($r) {
         'monitor' {
             $m = [Otimizador.Tela]::Listar() | Where-Object { $_.Dispositivo -eq $r.dispositivo }
             if ($m -and $m.Hz -ne $r.antes) { [Otimizador.Tela]::DefinirHz($r.dispositivo, $r.antes) }
+        }
+        'opcaojogo' {
+            if (-not (Test-Path -LiteralPath $r.arquivo)) { return "$($r.nome): o arquivo do jogo não existe mais." }
+            $agora = Get-OpcaoTexto ([IO.File]::ReadAllText($r.arquivo)) $r.nome
+            if ($agora -eq $r.antes) { return $null }
+            if ($agora -ne $r.depois) { return "$($r.nome): você mudou depois; mantive o seu valor." }
+            if (Get-Process -Name $r.jogo -ErrorAction SilentlyContinue) { throw "Feche o jogo ($($r.jogo)) e desfaça de novo." }
+            Set-OpcaoTextoBruta $r.arquivo $r.nome $r.antes
         }
         'boot' { Invoke-Programa 'bcdedit.exe' @('/set', '{current}', $r.nome, $r.antes) | Out-Null }
         'tcp' { Set-NetTCPSetting -SettingName Internet -AutoTuningLevelLocal $r.antes -ErrorAction Stop }

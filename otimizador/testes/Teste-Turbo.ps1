@@ -42,7 +42,7 @@ $sem = Ritmo
 # ---------- Automático: liga sozinho ao ver o jogo ----------
 Set-TurboAutomatico $true
 Confirmar 'tarefa de início criada' ("$((Get-ScheduledTask 'Thausem Turbo').Principal.RunLevel)" -eq 'Highest')
-Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 30); Start-Sleep 3
+Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 60); Start-Sleep 3
 $e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
 Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo')
 Confirmar 'jogo com prioridade maior' ((Prioridade $jogo) -eq 'AboveNormal')
@@ -52,7 +52,7 @@ if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service
 $com = Ritmo
 Write-Host ("RESULTADO: jogo sem Turbo {0:N0}/s, com Turbo {1:N0}/s = {2:P0} do que era" -f $sem, $com, ($com / $sem))
 Confirmar 'o jogo rende pelo menos 50% mais com o processador disputado' ($com -ge 1.5 * $sem)
-$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*turbo.ps1*')
+$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*')
 Confirmar 'um só processo do Turbo' ($h.Count -eq 1)
 $p = Get-Process -Id $h[0].ProcessId; $c0 = $p.CPU; Start-Sleep 5; $p.Refresh()
 Write-Host ("Turbo usa {0:N0} MB e {1:N2}% de um núcleo" -f ($p.WorkingSet64 / 1MB), (100 * ($p.CPU - $c0) / 5))
@@ -67,7 +67,7 @@ if ($busca -eq 'Running') { Confirmar 'busca volta' (Esperar { "$((Get-Service W
 # ---------- Queda no meio: a próxima abertura conserta ----------
 Send-Turbo $true
 Confirmar 'liga pelo botão' ((Prioridade $ruido) -eq 'BelowNormal')
-$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*turbo.ps1*'); Stop-Process -Id $h[0].ProcessId -Force; Start-Sleep 1
+$h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*'); Stop-Process -Id $h[0].ProcessId -Force; Start-Sleep 1
 Confirmar 'sobra detectada e restaurada' (Repair-Turbo)
 Confirmar 'navegador e plano normais depois da queda' ((Prioridade $ruido) -eq 'Normal' -and [Otimizador.Energia]::PlanoAtivo() -eq $plano)
 

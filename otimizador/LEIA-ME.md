@@ -30,6 +30,15 @@ Ele se instala em `C:\Program Files\Thausem Otimizador` e cria a tarefa agendada
 
 O ganho aparece quando algo disputa o processador com o jogo (navegador aberto, download, launcher). Com o PC já ocioso, a diferença é pequena.
 
+## O boost fixo de FPS
+
+Fica valendo sempre, mesmo sem o Turbo. Na lista, vem primeiro, com o quanto cada ajuste pesa: **ganho alto**, **ganho médio** ou **mais estável**
+(menos travadinhas, com o FPS médio quase igual). Entram aqui a taxa do monitor, limites do processador, plano de energia, placa de vídeo certa
+e os gráficos do CS2: o app desliga a sincronização vertical e a oclusão de ambiente, põe sombreadores e partículas no mínimo e limita a suavização a 4x.
+Resolução, texturas e sombras ficam como estão. No League of Legends as opções ficam na conta da Riot, então o app mostra o que trocar no jogo.
+
+A **Integridade de memória** aparece como opcional: desligar pode render alguns FPS, mas reduz a segurança e o FACEIT pode exigir ligada.
+
 ## Os três modos da otimização
 
 | Modo | O que inclui | Custo |

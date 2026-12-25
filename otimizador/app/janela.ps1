@@ -13,7 +13,7 @@ function Show-Janela {
     # ---------- Grupos, na ordem do que importa ----------
     $script:Listas = @{}; $script:Expansores = @{}
     $script:NomesGrupo = [ordered]@{
-        fazendo = 'Fazendo agora'; falhou = 'Não deu certo'; feito = 'Feito agora'; corrigir = 'Para otimizar neste modo'; medidas = 'Medições do seu PC'
+        fazendo = 'Fazendo agora'; falhou = 'Não deu certo'; feito = 'Feito agora'; fps = 'Boost fixo de FPS'; corrigir = 'O resto do Windows'; medidas = 'Medições do seu PC'
         voce = 'Depende de você'; opcional = 'Fora deste modo: leia antes de marcar'; certo = 'Já está certo'; na = 'Não se aplica a este PC'
     }
     foreach ($g in $script:NomesGrupo.Keys) {
@@ -192,27 +192,36 @@ function Stop-Trabalho {
     if ($script:Fechando) { $script:J.Close() }
 }
 
+function Get-GrupoPendente([string]$Nivel, [string]$Fps) { if ($Nivel -notin $script:NiveisDoModo[$script:Modo]) { 'opcional' } elseif ($Fps) { 'fps' } else { 'corrigir' } }
+function Add-NaLista($l) {
+    # No boost de FPS, o que rende mais vem primeiro.
+    $lista = $script:Listas[$l.Grupo]
+    if ($l.Grupo -ne 'fps') { $lista.Add($l); return }
+    $ordem = @{ alto = 0; medio = 1; estavel = 2 }; $p = 0
+    while ($p -lt $lista.Count -and $ordem[$lista[$p].Fps] -le $ordem[$l.Fps]) { $p++ }
+    $lista.Insert($p, $l)
+}
 function Set-Linha($r) {
     $grupo = if ($r.Fase -eq 'fazendo') { 'fazendo' } elseif ($r.Fase -eq 'feito') { 'feito' } elseif ($r.Fase -in 'falhou', 'pulado') { 'falhou' }
-    else { switch ($r.Estado) { 'medida' { 'medidas' } 'pendente' { if ($r.Nivel -in $script:NiveisDoModo[$script:Modo]) { 'corrigir' } else { 'opcional' } } 'aviso' { 'voce' } 'ok' { 'certo' } 'erro' { 'voce' } default { 'na' } } }
+    else { switch ($r.Estado) { 'medida' { 'medidas' } 'pendente' { Get-GrupoPendente $r.Nivel $r.Fps } 'aviso' { 'voce' } 'ok' { 'certo' } 'erro' { 'voce' } default { 'na' } } }
     $l = $script:Linhas[$r.Id]
     if ($l) { [void]$script:Listas[$l.Grupo].Remove($l) }
-    else { $l = New-Object Otimizador.Linha; $l.Id = $r.Id; $l.Nome = $r.Nome; $l.Categoria = $r.Categoria; $l.Porque = $r.Porque; $l.Marcado = ($grupo -eq 'corrigir'); $l.Demorado = $r.Demorado; $script:Linhas[$r.Id] = $l }
+    else { $l = New-Object Otimizador.Linha; $l.Id = $r.Id; $l.Nome = $r.Nome; $l.Categoria = $r.Categoria; $l.Porque = $r.Porque; $l.Fps = $r.Fps; $l.Marcado = ($grupo -in 'corrigir', 'fps'); $l.Demorado = $r.Demorado; $script:Linhas[$r.Id] = $l }
     $l.Link = $r.Link; $l.Grupo = $grupo; $l.Nivel = $r.Nivel
     $l.Detalhe = (@($r.Atual, $r.Nota) | Where-Object { $_ }) -join '. ' -replace '\.\. ', '. '
     $l.Dica = $r.Dica
-    $l.PodeMarcar = $grupo -in 'corrigir', 'opcional' -and $script:Etapa -ne 'otimizar'
+    $l.PodeMarcar = $grupo -in 'corrigir', 'fps', 'opcional' -and $script:Etapa -ne 'otimizar'
     if ($grupo -eq 'medidas') { $e = @{ melhor = @('Melhorou', '#5FD39A'); pior = @('Piorou', '#FF8E8E'); neutro = @('', '#A3ABBD') }[$r.Nivel]; $l.Situacao = $e[0]; $l.Cor = $e[1]; $script:Listas[$grupo].Add($l); return }
-    $estilo = @{ fazendo = @('Fazendo...', '#7FB2FF'); feito = @('Feito', '#5FD39A'); falhou = @('Não feito', '#FF8E8E'); corrigir = @('Corrigir', '#7FB2FF')
+    $estilo = @{ fazendo = @('Fazendo...', '#7FB2FF'); feito = @('Feito', '#5FD39A'); falhou = @('Não feito', '#FF8E8E'); corrigir = @('Corrigir', '#7FB2FF'); fps = @('Corrigir', '#7FB2FF')
         voce = @('Atenção', '#F2C46D'); opcional = @('Opcional', '#A3ABBD'); certo = @('Certo', '#5FD39A'); na = @('', '#A3ABBD') }[$grupo]
     $l.Situacao = $estilo[0]; $l.Cor = $estilo[1]
     if ($r.Estado -eq 'erro') { $l.Situacao = 'Não verifiquei' }
-    if ($r.Estado -eq 'pendente' -and $grupo -in 'corrigir', 'opcional') { Set-Rotulo $l }
-    $script:Listas[$grupo].Add($l)
+    if ($r.Estado -eq 'pendente' -and $grupo -in 'corrigir', 'fps', 'opcional') { Set-Rotulo $l }
+    Add-NaLista $l
 }
 
 function Set-Rotulo($l) {
-    $l.Cor = if ($l.Grupo -eq 'corrigir') { '#7FB2FF' } else { '#A3ABBD' }
+    $l.Cor = if ($l.Grupo -in 'corrigir', 'fps') { '#7FB2FF' } else { '#A3ABBD' }
     $l.Situacao = @{ auto = 'Corrigir'; pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$l.Nivel]
     if ($l.Demorado) { $l.Situacao += ' (demora)' }
 }
@@ -222,21 +231,21 @@ function Set-Modo([string]$Modo) {
     $script:Modo = $Modo
     $script:C.ModoTexto.Text = @{
         seguro = 'Só o que está errado ou desligado sem motivo. Serve para qualquer PC.'
-        profissional = 'O que um técnico faria: plano de energia próprio, serviços e tarefas de telemetria, placa de rede, apps de fábrica. Tem custos pequenos, descritos em cada item.'
+        profissional = 'O que um técnico faria: plano de energia próprio, gráficos do CS2 para FPS, serviços e tarefas de telemetria, placa de rede, apps de fábrica. Tem custos pequenos, descritos em cada item.'
         maximo = 'Abre mão de recursos do Windows (busca rápida, animações, avisos de apps fechados) para deixar tudo o mais leve possível. Leia a lista antes.'
     }[$Modo]
     # Repassa a lista na ordem original e remarca conforme o modo.
-    foreach ($g in 'corrigir', 'opcional') { $script:Listas[$g].Clear() }
-    foreach ($l in @($script:Linhas.Values | Where-Object { $_.Grupo -in 'corrigir', 'opcional' })) {
-        $l.Grupo = if ($l.Nivel -in $script:NiveisDoModo[$Modo]) { 'corrigir' } else { 'opcional' }
-        $l.Marcado = $l.Grupo -eq 'corrigir'; Set-Rotulo $l; $script:Listas[$l.Grupo].Add($l)
+    foreach ($g in 'fps', 'corrigir', 'opcional') { $script:Listas[$g].Clear() }
+    foreach ($l in @($script:Linhas.Values | Where-Object { $_.Grupo -in 'corrigir', 'fps', 'opcional' })) {
+        $l.Grupo = Get-GrupoPendente $l.Nivel $l.Fps
+        $l.Marcado = $l.Grupo -ne 'opcional'; Set-Rotulo $l; Add-NaLista $l
     }
     if (-not $script:Tarefa) { Update-Grupos; if ($script:Linhas.Count) { Update-Botao; Update-Titulo } }
 }
 function Update-Titulo {
     if ($script:Etapa -ne 'analisar') { return }
-    $n = $script:Listas.corrigir.Count
-    $script:C.Titulo.Text = if ($n) { "$(Format-Conta $n 'ajuste' 'ajustes') para fazer" } else { 'Neste modo, já está tudo feito' }
+    $f = $script:Listas.fps.Count; $n = $script:Listas.corrigir.Count + $f
+    $script:C.Titulo.Text = if ($n) { "$(Format-Conta $n 'ajuste' 'ajustes') para fazer$(if ($f) { ", $f de FPS" })" } else { 'Neste modo, já está tudo feito' }
 }
 
 function Update-Grupos {
@@ -255,7 +264,7 @@ function Update-Botao {
 function Show-Fim($v) {
     $script:Analisou = $true
     $script:C.Resumo.Text = "$($v.Windows). $($v.Pc)"
-    foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $l.Grupo -in 'corrigir', 'opcional' }
+    foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $l.Grupo -in 'corrigir', 'fps', 'opcional' }
     foreach ($b in 'Analisar', 'Relatorio', 'Modos') { $script:C[$b].IsEnabled = $true }
     $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
     Update-Grupos; Update-Botao

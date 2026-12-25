@@ -690,4 +690,5 @@ function Get-Catalogo {
     }
 
     Get-CatalogoPro
+    Get-CatalogoFps
 }

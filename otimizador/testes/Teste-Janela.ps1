@@ -36,7 +36,7 @@ Start-Sleep 1; Foto '1-analisando'
 $bt = Esperar { $x = Achar $janela 'AutomationIdProperty' 'Otimizar'; if ($x -and $x.Current.IsEnabled) { $x } } 180 'a análise terminar'
 Write-Host "Depois da análise: $(Titulo) | $($bt.Current.Name)"; Foto '2-analisado'
 if ((Titulo) -notmatch 'para fazer') { throw 'Deveria haver ajustes para fazer' }
-function Modo([string]$Id) { (Achar $janela 'AutomationIdProperty' $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 1; [int]((Titulo) -replace '\D') }
+function Modo([string]$Id) { (Achar $janela 'AutomationIdProperty' $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 1; [int]([regex]::Match((Titulo), '\d+').Value) }
 $s = Modo 'ModoSeguro'; $m = Modo 'ModoMaximo'; Foto '2b-maximo'; $p = Modo 'ModoProfissional'
 Write-Host "Seguro $s, profissional $p, máximo $m"
 if (-not ($s -lt $p -and $p -lt $m)) { throw 'Os modos deveriam crescer' }

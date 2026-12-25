@@ -9,7 +9,7 @@ function New-Resultado($Item, $R) {
     [pscustomobject]@{
         Id = $Item.Id; Categoria = $Item.Categoria; Nome = $Item.Nome; Porque = $Item.Porque; Estado = $R.Estado; Atual = $R.Atual; Dica = $R.Dica
         Nivel = $(if ($R.Nivel) { $R.Nivel } else { $Item.Nivel }); Link = $(if ($R.Link) { $R.Link } else { '' })
-        Demorado = $Item.Demorado; Definitivo = $Item.Definitivo; Fase = ''; Nota = ''
+        Demorado = $Item.Demorado; Definitivo = $Item.Definitivo; Fps = (Get-PesoFps $Item.Id); Fase = ''; Nota = ''
     }
 }
 function Test-ItemApp($Item) {
@@ -25,7 +25,7 @@ function Invoke-Analise {
     Initialize-Contexto
     $script:Medidas = Get-Medidas
     $script:Comparacao = @(Get-ComparacaoMedidas)
-    if ($script:Publicar) { foreach ($m in $script:Comparacao) { & $script:Publicar ([pscustomobject]@{ Id = $m.Id; Categoria = 'Medições'; Nome = $m.Nome; Porque = ''; Estado = 'medida'; Atual = $m.Texto; Dica = ''; Nivel = $m.Resultado; Link = ''; Demorado = $false; Definitivo = $false; Fase = ''; Nota = '' }) } }
+    if ($script:Publicar) { foreach ($m in $script:Comparacao) { & $script:Publicar ([pscustomobject]@{ Id = $m.Id; Categoria = 'Medições'; Nome = $m.Nome; Porque = ''; Estado = 'medida'; Atual = $m.Texto; Dica = ''; Nivel = $m.Resultado; Link = ''; Demorado = $false; Definitivo = $false; Fps = ''; Fase = ''; Nota = '' }) } }
     Write-Andamento 'Montando a lista do que verificar no seu PC...'
     $script:Catalogo = @(Get-Catalogo)
     $n = 0
@@ -38,6 +38,7 @@ function Invoke-Analise {
     Save-Relatorio
 }
 
+$script:TextoFps = @{ alto = 'FPS: ganho alto'; medio = 'FPS: ganho médio'; estavel = 'FPS mais estável' }
 $script:Modos = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo') }
 function Get-IdsAutomaticos([string]$Modo = 'profissional', [switch]$SemDemorados) {
     @($script:Resultados | Where-Object { $_.Estado -eq 'pendente' -and $_.Nivel -in $script:Modos[$Modo] -and -not ($SemDemorados -and $_.Demorado) } | ForEach-Object Id)
@@ -105,11 +106,11 @@ function Save-Relatorio($Resumo) {
     $nome = @{ ok = 'Certo'; pendente = 'Para corrigir'; aviso = 'Depende de você'; na = 'Não se aplica'; erro = 'Não verificado' }
     $fase = @{ feito = 'Feito agora'; falhou = 'Falhou'; pulado = 'Pulado' }
     [void]$sb.Append(@"
-<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Relatório do Thausem Otimizador</title><style>
+<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Relatório do Thausem Turbo Boost</title><style>
 :root{color-scheme:light dark}body{font:15px/1.5 'Segoe UI',sans-serif;max-width:980px;margin:32px auto;padding:0 16px}h1{margin-bottom:4px}h2{margin:28px 0 8px}
 table{width:100%;border-collapse:collapse}td{padding:8px 10px 8px 0;border-top:1px solid #8884;vertical-align:top}td:first-child{width:120px;font-weight:600}
 small{opacity:.75;display:block}.ok,.feito{color:#1a8f55}.aviso,.pendente,.pulado{color:#b86e00}.falhou,.erro{color:#d03b3b}.na{opacity:.6}</style></head><body>
-<h1>Relatório do Thausem Otimizador</h1><p>$(& $h $script:PC.Nome), $(Get-Date -Format 'dd/MM/yyyy HH:mm')<br>$(& $h "$($script:PC.Modelo) | $($script:PC.Windows)")<br>$(& $h (Get-ResumoPC))</p>
+<h1>Relatório do Thausem Turbo Boost</h1><p>$(& $h $script:PC.Nome), $(Get-Date -Format 'dd/MM/yyyy HH:mm')<br>$(& $h "$($script:PC.Modelo) | $($script:PC.Windows)")<br>$(& $h (Get-ResumoPC))</p>
 "@)
     if ($Resumo) { [void]$sb.Append("<p><b>$($Resumo.Feitos) correções feitas, $($Resumo.Falhas) falhas.</b> Ponto de restauração: $(& $h $Resumo.PontoRestauracao).</p>") }
     [void]$sb.Append('<h2>Medições</h2><table>')
@@ -121,7 +122,7 @@ small{opacity:.75;display:block}.ok,.feito{color:#1a8f55}.aviso,.pendente,.pulad
             $c = if ($fase[$r.Fase]) { $r.Fase } else { $r.Estado }
             $rot = if ($fase[$r.Fase]) { $fase[$r.Fase] } elseif ($r.Estado -eq 'pendente' -and $r.Nivel -ne 'auto') { @{ pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$r.Nivel] } else { $nome[$r.Estado] }
             $extra = (@($r.Nota, $r.Dica) | Where-Object { $_ }) -join ' '
-            [void]$sb.Append("<tr><td class=`"$c`">$(& $h $rot)</td><td><b>$(& $h $r.Nome)</b><br>$(& $h $r.Atual)$(if ($extra) { "<br>$(& $h $extra)" })<small>$(& $h $r.Porque)</small></td></tr>")
+            [void]$sb.Append("<tr><td class=`"$c`">$(& $h $rot)</td><td><b>$(& $h $r.Nome)</b>$(if ($r.Fps) { " ($(& $h $script:TextoFps[$r.Fps]))" })<br>$(& $h $r.Atual)$(if ($extra) { "<br>$(& $h $extra)" })<small>$(& $h $r.Porque)</small></td></tr>")
         }
         [void]$sb.Append('</table>')
     }

@@ -1,4 +1,4 @@
-﻿// Compilado pelo Add-Type do PowerShell 5.1: use somente C# 5.
+// Compilado pelo Add-Type do PowerShell 5.1: use somente C# 5.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -22,6 +22,9 @@ namespace Otimizador
         public string Link { get; set; }
         public string Grupo { get; set; }
         public string Nivel { get; set; }
+        public string Fps { get; set; }
+        public string TextoFps { get { return Fps == "alto" ? "FPS: ganho alto" : Fps == "medio" ? "FPS: ganho médio" : Fps == "estavel" ? "FPS mais estável" : ""; } }
+        public bool TemFps { get { return !String.IsNullOrEmpty(Fps); } }
         public bool Demorado { get; set; }
         public bool TemPorque { get { return !String.IsNullOrEmpty(Porque); } }
         public bool TemLink { get { return !String.IsNullOrEmpty(Link); } }
