@@ -23,10 +23,12 @@ function Turbo-Ligado { Test-Path "$dados\turbo.txt" }
 function Processos-Turbo { @(Get-CimInstance Win32_Process -Filter "Name='Turbo-Boost.exe'" | Where-Object CommandLine -like '*-Residente*') }
 
 # Tudo que o app pode mudar e o Desfazer precisa devolver, lido sem usar o app. $Valores vem do resultado da análise.
+# O histórico tem tudo o que o app mudou: nada ali pode ser do antivírus, do firewall ou da Central de Segurança.
+function Protecao-Mexida { Select-String -Path "$dados\historico\*.json" -Pattern '"nome"\s*:\s*"(Wd(?!i)\w+|WinDefend|Sense|mpssvc|BFE|wscsvc|SecurityHealthService)"' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object Value }
 function Fotografia([string[]]$Valores) {
-    $doWindows = 'BITS', 'TrustedInstaller', 'IsolationSession'   # o próprio Windows muda estes: os dois primeiros alternam, o último acompanha a plataforma de máquina virtual
+    $doWindows = '^(BITS|TrustedInstaller|IsolationSession|Wd(?!i)\w+)$'   # o próprio Windows muda estes: os dois primeiros alternam, o terceiro acompanha a plataforma de máquina virtual, e os Wd são do Defender (Wdi é do diagnóstico)
     $f = [ordered]@{}
-    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notin $doWindows) { $f["servico $($k.PSChildName)"] = "$s $([int]$k.GetValue('DelayedAutostart'))" } }
+    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notmatch $doWindows) { $f["servico $($k.PSChildName)"] = "$s $([int]$k.GetValue('DelayedAutostart'))" } }
     foreach ($t in Get-ScheduledTask) { $f["tarefa $($t.TaskPath)$($t.TaskName)"] = "$($t.State -ne 'Disabled')" }; $f.Remove('tarefa \Microsoft\Windows\Printing\PrintJobCleanupTask')   # o serviço de impressão liga e desliga esta sozinho
     foreach ($v in $Valores) { $c, $n = $v -split '\|', 2; $f["reg $v"] = "$(Ler $c $n)" }
     foreach ($l in (& bcdedit.exe /enum '{current}') -match '^\w+\s') { $n, $v = $l -split '\s+', 2; $f["boot $n"] = $v }

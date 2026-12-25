@@ -11,6 +11,7 @@ $json = "$env:RUNNER_TEMP\r.json"; [void](App "-Analisar -Json $json"); $valores
 $antes = Fotografia $valores
 $t = [Diagnostics.Stopwatch]::StartNew(); $s = AppVelho '-Automatico', '-SemReparos'; Write-Host "Versão antiga: $(($s.Trim() -split "`n")[-3..-1] -join ' ') ($([math]::Round($t.Elapsed.TotalSeconds)) s)"
 Confirmar 'versão antiga mudou o Windows' (@(Diferencas $antes (Fotografia $valores)).Count -gt 20)
+Confirmar 'antivírus e firewall intocados' (-not @(Protecao-Mexida).Count)
 Write-Host (AppVelho '-Turbo', 'automatico').Trim()
 $de = { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*').Count }
 Confirmar 'Turbo antigo no ar' ((& $de) -eq 1); $m = Get-Process -Id (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*').ProcessId; Write-Host "Turbo antigo: $([math]::Round($m.WorkingSet64 / 1MB)) MB"

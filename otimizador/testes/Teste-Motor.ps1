@@ -60,6 +60,7 @@ $valores = @($r.itens | ForEach-Object valores) + $soltos | Where-Object { $_ } 
 $o = App "-Automatico -SemReparos -Json $json"; $r = [IO.File]::ReadAllText($json) | ConvertFrom-Json; $i = @{}; foreach ($x in $r.itens) { $i[$x.id] = $x }
 Write-Host "Otimização em $($o.Segundos) s: $($r.feitos) feitos, $($r.falhas) falhas, $($r.pulados) pulados, ponto de restauração $($r.ponto)"
 Write-Host "Mais demorados: ponto de restauração $([math]::Round($r.msPonto / 1000, 1)) s, $(($r.itens | Sort-Object msAplicar -Descending | Select-Object -First 10 | ForEach-Object { "$($_.id) $([math]::Round($_.msAplicar / 1000, 1)) s" }) -join ', ')"
+$p = @(Protecao-Mexida); Confirmar "antivírus e firewall intocados $p" (-not $p.Count); Confirmar 'o histórico anotou os serviços' (@(Select-String -Path "$dados\historico\*.json" -Pattern '"SysMain"').Count -gt 0)
 foreach ($x in $r.itens | Where-Object fase -ne 'Nada') { Confirmar "aplica $($x.id) ($($x.fase): $($x.nota))" ($x.fase -eq 'Feito' -or ($x.fase -eq 'Pulado' -and $x.id -like 'hz:*')) }
 $faltou = @($r.itens | Where-Object { $_.estado -eq 'Pendente' -and $_.fase -eq 'Nada' -and $_.nivel -notin 'Opcional' -and $_.id -notin 'integridade', 'chkdsk', 'componentes' }); Confirmar "nada do Extremo ficou para trás ($($faltou.id -join ', '))" (-not $faltou.Count)
 Confirmar 'código de saída certo' ($o.Codigo -eq [int]($r.falhas -gt 0)); Confirmar 'plano próprio ativo' ((Plano) -eq $thausem)
