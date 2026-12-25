@@ -50,6 +50,9 @@ function Abas { @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' and P
 # Quanto o jogo rende com várias tarefas pesadas, com metade e com uma só, que é o caso mais comum.
 function Ritmos { foreach ($a in $nucleos, ($nucleos / 2), 1) { [IO.File]::WriteAllText("$conta.ativos", "$a"); Start-Sleep 1; $i = [long][IO.File]::ReadAllText($conta); $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 5; ([long][IO.File]::ReadAllText($conta) - $i) / $t.Elapsed.TotalSeconds } }
 
+# Com erro ou sem, os programas falsos sempre fecham: soltos, eles tomam o processador todo e o CI trava sem nem mostrar o erro.
+function Fechar-Falsos { Get-Process chrome, jogo, pelo-principal, pela-aba -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Navegador\*' -or $_.Path -like 'C:\Jogos\*' -or $_.Path -like 'C:\Outro\*' } | Stop-Process -Force }
+trap { Fechar-Falsos; Write-Host "ERRO: $_`n$($_.ScriptStackTrace)"; exit 1 }
 & sc.exe config WSearch start= demand | Out-Null; Start-Service WSearch -ErrorAction SilentlyContinue
 $busca = "$((Get-Service WSearch -ErrorAction SilentlyContinue).Status)"; $plano = Plano; Write-Host "Busca do Windows: $busca. $nucleos processadores"
 $nav = Start-Process "$pc\chrome.exe" -ArgumentList 'principal', ($nucleos * 2), $sinal -PassThru; $jogo = Start-Process "$pj\jogo.exe" -ArgumentList 'jogo', $nucleos, $conta -PassThru
@@ -99,6 +102,6 @@ Confirmar 'próxima abertura restaura' ((App '-Turbo desligar').Codigo -eq 0 -an
 # ---------- Manual e desinstalação ----------
 Confirmar 'volta ao manual' ((App '-Turbo manual').Codigo -eq 0 -and -not (Get-ScheduledTask 'Thausem Turbo' -ErrorAction SilentlyContinue))
 [void](App '-Turbo ligar'); [void](App '-Turbo desligar'); Confirmar 'sem automático, o processo sai sozinho' (Esperar { -not @(Processos-Turbo).Count } 20)
-Stop-Process -Id (@($nav.Id) + $outros + @(Abas)) -Force
+Fechar-Falsos
 if (Test-Path "$dados\turbo-erro.txt") { Confirmar "sem erro anotado: $([IO.File]::ReadAllText("$dados\turbo-erro.txt"))" $false }
 Write-Host "Falhas: $falhas"; exit [int]($falhas -gt 0)
