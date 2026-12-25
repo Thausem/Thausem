@@ -59,7 +59,7 @@ $script:Resultados | ForEach-Object { Write-Host ("  [{0}/{1}] {2}: {3} {4}" -f 
 Confirmar 'nenhuma verificação deu erro' (-not @($script:Resultados | Where-Object Estado -eq 'erro').Count)
 Confirmar 'ids únicos' (@($script:Resultados | Group-Object Id | Where-Object Count -gt 1).Count -eq 0)
 $steam = "inicio:HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Steam"
-$esperados = 'plano', 'boot', 'servicos', 'pagefile', 'trim', 'defrag', 'gamemode', 'janela', 'entrega', 'tcp', 'tempwin', 'appsprop', $steam
+$esperados = 'plano', 'modo', 'boot', 'servicos', 'pagefile', 'trim', 'defrag', 'gamemode', 'janela', 'entrega', 'tcp', 'tempwin', 'appsprop', $steam
 if ($script:PC.BitLocker -ne $false) { Write-Host "BitLocker: '$($script:PC.BitLocker)'"; Confirmar 'com BitLocker, inicialização vira aviso' ((Ver 'boot').Estado -eq 'aviso'); $esperados = $esperados | Where-Object { $_ -ne 'boot' } }
 foreach ($e in $esperados) { Confirmar "detecta $e" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'auto') }
 Confirmar 'Discord é opcional' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'opcional')
@@ -82,15 +82,15 @@ Confirmar 'relatório escrito' ((Get-Item "$($script:PastaDados)\relatorios\ulti
 Confirmar 'histórico protegido' (-not @((Get-Acl "$($script:PastaDados)\historico").Access | Where-Object { "$($_.IdentityReference)" -match 'Users|Usu' -and "$($_.FileSystemRights)" -match 'Write|Modify|Full' }).Count)
 
 # ---------- Desfazer ----------
-Bruto 'HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled' 7   # o "usuário" mudou depois
+Bruto 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 7   # o "usuário" mudou depois
 $s = @(Get-Sessoes -ParaDesfazer); Confirmar 'uma sessão para desfazer' ($s.Count -eq 1)
 $u = Undo-Sessao $s[0]
 Write-Host "Desfeitos: $($u.Desfeitos). Mantidos: $($u.Mantidos -join ' | '). Falhas: $($u.Falhas -join ' | ')"
 Confirmar 'desfazer sem falhas' ($u.Falhas.Count -eq 0)
-Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and (Get-Reg 'HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo' 'Enabled') -eq 7)
+Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and (Get-Reg 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled') -eq 7)
 Confirmar 'nada mais para desfazer' (@(Get-Sessoes -ParaDesfazer).Count -eq 0)
 $depois = Fotografia
-$x = ($antes -replace 'AdvertisingInfo\\\\Enabled=\d*', ''); $y = ($depois -replace 'AdvertisingInfo\\\\Enabled=\d*', '')
+$x = $antes -replace 'AutoGameModeEnabled=\d*', ''; $y = $depois -replace 'AutoGameModeEnabled=\d*', ''
 Confirmar 'tudo voltou exatamente ao que era' ($x -ceq $y)
 if ($x -cne $y) { Write-Host $x; Write-Host '-----'; Write-Host $y }
 

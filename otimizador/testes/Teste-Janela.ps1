@@ -12,7 +12,7 @@ Copy-Item "$PSScriptRoot\.." $pasta -Recurse
 # Reparos demorados têm teste próprio: aqui já constam como feitos.
 . "$PSScriptRoot\..\app\carregar.ps1"
 foreach ($m in 'integridade', 'chkdsk', 'componentes', 'retrim') { Set-Marca $m 'ok' 'Verificados' }
-New-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name Steam -Value 'C:\Steam\steam.exe' -Force | Out-Null
+& reg.exe add 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' /v Steam /d 'C:\Steam\steam.exe' /f | Out-Null
 
 function Foto([string]$Nome) {
     $t = [Windows.Forms.Screen]::PrimaryScreen.Bounds

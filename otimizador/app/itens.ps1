@@ -172,7 +172,8 @@ function Get-Catalogo {
     New-ItemApp @{ Id = 'modo'; Categoria = 'Desempenho'; Nivel = 'auto'; Nome = 'Modo de energia "Melhor desempenho"'
         Porque = 'Faz o processador subir para a velocidade máxima mais rápido. Vale só na tomada; na bateria nada muda.'
         Verificar = {
-            if ([Otimizador.Energia]::PlanoAtivo() -ne $script:Equilibrado) { return Res 'na' 'O plano atual não usa esse modo' }
+            # Com o plano Economia, a correção acima troca para Equilibrado antes de chegar aqui.
+            if ([Otimizador.Energia]::PlanoAtivo() -notin $script:Equilibrado, $script:Economia) { return Res 'na' 'O plano atual não usa esse modo' }
             if ($script:PC.X3DDuplo) { return Res 'ok' 'Mantido: seu Ryzen X3D precisa do modo Equilibrado para pôr os jogos nos núcleos certos' }
             try { $m = [Otimizador.Energia]::Modo() } catch { return Res 'na' 'Este PC não tem esse modo' }
             if ($m -eq $script:MelhorDesempenho) { return Res 'ok' 'Melhor desempenho' }
@@ -184,7 +185,8 @@ function Get-Catalogo {
     New-ItemApp @{ Id = 'cpumax'; Categoria = 'Desempenho'; Nivel = 'auto'; Nome = 'Limite de velocidade do processador'
         Porque = 'Um limite abaixo de 100% desliga o turbo do processador.'
         Verificar = {
-            try { $v = [Otimizador.Energia]::ValorNaTomada([Otimizador.Energia]::PlanoAtivo(), $script:SubCpu, $script:CpuMax) } catch { return Res 'na' 'Não informado por este PC' }
+            $p = [Otimizador.Energia]::PlanoAtivo(); if ($p -eq $script:Economia) { $p = $script:Equilibrado }
+            try { $v = [Otimizador.Energia]::ValorNaTomada($p, $script:SubCpu, $script:CpuMax) } catch { return Res 'na' 'Não informado por este PC' }
             if ($v -ge 100) { Res 'ok' 'Sem limite (100%)' } else { Res 'pendente' "Limitado a $v%" }
         }
         Aplicar = { Set-ValorEnergia $script:SubCpu $script:CpuMax 100 }
@@ -553,17 +555,19 @@ function Get-Catalogo {
     New-ItemApp @{ Id = 'disco'; Categoria = 'Saúde do PC'; Nome = 'Saúde dos discos'
         Porque = 'Disco com defeito trava o PC inteiro e pode levar seus arquivos junto.'
         Verificar = {
-            $r = @(); $ruim = $false
+            $r = @(); $ruim = $false; $quente = $false
             foreach ($d in @(Get-PhysicalDisk -ErrorAction SilentlyContinue)) {
                 $t = "$("$($d.FriendlyName)".Trim()): $(if ("$($d.HealthStatus)" -eq 'Healthy') { 'saudável' } else { "$($d.HealthStatus)" })"
                 if ("$($d.HealthStatus)" -ne 'Healthy') { $ruim = $true }
                 $c = $d | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
                 if ($c -and $c.Wear -gt 0) { $t += ", $($c.Wear)% da vida útil usada"; if ($c.Wear -ge 90) { $ruim = $true } }
-                if ($c -and $c.Temperature -gt 0) { $t += ", $($c.Temperature) °C"; if ($c.Temperature -ge 70) { $ruim = $true } }
+                if ($c -and $c.Temperature -gt 0) { $t += ", $($c.Temperature) °C"; if ($c.Temperature -ge 75) { $quente = $true } }
                 $r += $t
             }
             if (-not $r.Count) { return Res 'na' 'O Windows não informou' }
-            if ($ruim) { Res 'aviso' ($r -join '; ') 'Faça backup agora. Disco gasto ou com defeito precisa ser trocado; se for temperatura, melhore a ventilação.' } else { Res 'ok' ($r -join '; ') }
+            if ($ruim) { Res 'aviso' ($r -join '; ') 'Faça backup agora. Disco gasto ou com defeito precisa ser trocado.' }
+            elseif ($quente) { Res 'aviso' ($r -join '; ') 'O disco está quente demais e pode ficar lento para se proteger. Melhore a ventilação ou use um dissipador.' }
+            else { Res 'ok' ($r -join '; ') }
         }
     }
     New-ItemApp @{ Id = 'ssd'; Categoria = 'Saúde do PC'; Nome = 'Windows no SSD'
@@ -612,7 +616,7 @@ function Get-Catalogo {
         Verificar = {
             # 22 = desativado de propósito, 45 = desconectado
             $d = @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0 AND ConfigManagerErrorCode<>22 AND ConfigManagerErrorCode<>45' -ErrorAction SilentlyContinue)
-            if ($d.Count) { Res 'aviso' (($d | ForEach-Object { "$($_.Name) (código $($_.ConfigManagerErrorCode))" }) -join '; ') 'Procure o driver em Windows Update > Opções avançadas > Atualizações opcionais ou no site da placa-mãe/notebook.' '' 'ms-settings:windowsupdate-optionalupdates' } else { Res 'ok' 'Nenhum' }
+            if ($d.Count) { Res 'aviso' (($d | ForEach-Object { "$(if ($_.Name) { $_.Name } else { "Dispositivo sem nome $($_.PNPDeviceID)" }) (código $($_.ConfigManagerErrorCode))" }) -join '; ') 'Procure o driver em Windows Update > Opções avançadas > Atualizações opcionais ou no site da placa-mãe/notebook.' '' 'ms-settings:windowsupdate-optionalupdates' } else { Res 'ok' 'Nenhum' }
         }
     }
     New-ItemApp @{ Id = 'travamentos'; Categoria = 'Saúde do PC'; Nome = 'Travamentos nos últimos 30 dias'
@@ -657,7 +661,7 @@ function Get-Catalogo {
         Verificar = {
             $u = $null; try { $u = (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate } catch { $u = $null }
             if ((Get-Reg 'HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' 'NoAutoUpdate') -eq 1) { return Res 'aviso' 'Atualizações automáticas bloqueadas por uma política' 'Foi você, sua empresa ou outro otimizador. Abra o Windows Update e procure atualizações.' '' 'ms-settings:windowsupdate' }
-            if (-not $u) { return Res 'na' 'Data não informada' }
+            if (-not $u -or $u.Year -lt 2015) { return Res 'na' 'Data não informada' }
             $dias = [math]::Floor(((Get-Date) - $u).TotalDays)
             if ($dias -gt 35) { Res 'aviso' "Última instalação há $dias dias" 'Abra o Windows Update e clique em Verificar se há atualizações.' '' 'ms-settings:windowsupdate' } else { Res 'ok' "Última instalação há $dias dia(s)" }
         }
@@ -672,7 +676,15 @@ function Get-Catalogo {
             if (-not $m -or -not $m.AntivirusEnabled -or -not $m.RealTimeProtectionEnabled) { return Res 'aviso' 'O Microsoft Defender está desligado' 'Ligue a proteção em tempo real.' '' 'windowsdefender://threatsettings' }
             if ($m.AntivirusSignatureAge -gt 3) { Res 'pendente' "Microsoft Defender sem atualizar há $($m.AntivirusSignatureAge) dias" } else { Res 'ok' 'Microsoft Defender ligado e atualizado' }
         }
-        Aplicar = { Update-MpSignature -ErrorAction Stop }
+        Aplicar = {
+            Write-Andamento 'Atualizando as definições do antivírus...'
+            try { Update-MpSignature -ErrorAction Stop }
+            catch {
+                # O serviço reinicia quando atualiza a si mesmo e derruba a primeira chamada.
+                Start-Sleep -Seconds 10
+                Invoke-Programa "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" @('-SignatureUpdate') | Out-Null
+            }
+        }
     }
     New-ItemApp @{ Id = 'firewall'; Categoria = 'Segurança'; Nome = 'Firewall'
         Porque = 'Desligar o firewall não deixa a internet mais rápida, só deixa o PC exposto.'
