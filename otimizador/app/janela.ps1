@@ -6,6 +6,10 @@ function Show-Janela {
     $script:C = @{}
     foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer') { $script:C[$n] = $script:J.FindName($n) }
 
+    # Em telas pequenas, cabe acima da barra de tarefas.
+    $area = [Windows.SystemParameters]::WorkArea
+    $script:J.Height = [math]::Min($script:J.Height, $area.Height); $script:J.Width = [math]::Min($script:J.Width, $area.Width)
+
     # ---------- Grupos, na ordem do que importa ----------
     $script:Listas = @{}; $script:Expansores = @{}
     $script:NomesGrupo = [ordered]@{
@@ -38,7 +42,7 @@ function Show-Janela {
     $script:C.Desfazer.Add_Click({
             $s = @(Get-Sessoes -ParaDesfazer)
             if (-not $s.Count) { return }
-            $q = "Voltar as $($s[0].Restam) configurações mudadas em $(($s[0].Dados.id -split '_')[0]) ao que eram antes?`n`nLimpezas e reparos não têm volta."
+            $q = "Voltar $(Format-Conta $s[0].Restam 'configuração mudada' 'configurações mudadas') em $(([datetime]($s[0].Dados.id -split '_')[0]).ToString('dd/MM/yyyy')) ao que eram antes?`n`nLimpezas e reparos não têm volta."
             if ([Windows.MessageBox]::Show($script:J, $q, 'Desfazer', 'YesNo', 'Question') -eq 'Yes') { Start-Trabalho 'desfazer' }
         })
     $script:C.Relatorio.Add_Click({ Start-Process explorer.exe "`"$($script:PastaDados)\relatorios\ultimo.html`"" })
@@ -172,17 +176,17 @@ function Show-Fim($v) {
     $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
     Update-Grupos; Update-Botao
     $n = $script:Listas.corrigir.Count; $voce = $script:Listas.voce.Count
-    $resto = if ($voce) { "$voce $(if ($voce -eq 1) { 'ponto depende' } else { 'pontos dependem' }) de você; veja a lista." } else { '' }
+    $resto = if ($voce) { "$(Format-Conta $voce 'ponto depende' 'pontos dependem') de você; veja a lista." } else { '' }
     if ($script:Etapa -eq 'otimizar') {
-        $s = $v.Saida
-        $script:C.Titulo.Text = if ($s.Parado) { "Parado: $($s.Feitos) correções feitas" } elseif ($s.Falhas) { "$($s.Feitos) correções feitas, $($s.Falhas) não deram certo" } else { "Pronto: $($s.Feitos) correções feitas" }
-        $script:C.Andamento.Text = "Ponto de restauração: $($s.PontoRestauracao). $(if ($s.Reiniciar) { 'Reinicie para concluir. ' })$resto"
+        $s = $v.Saida; $feitas = Format-Conta $s.Feitos 'correção feita' 'correções feitas'
+        $script:C.Titulo.Text = if ($s.Parado) { "Parado: $feitas" } elseif ($s.Falhas) { "$feitas, $(Format-Conta $s.Falhas 'não deu certo' 'não deram certo')" } else { "Pronto: $feitas" }
+        $script:C.Andamento.Text = (@($(if ($s.Reiniciar) { 'Reinicie para concluir.' }), $resto, $(if ($s.PontoRestauracao -ne 'criado') { 'O Windows não criou o ponto de restauração, mas o botão Desfazer funciona.' })) | Where-Object { $_ }) -join ' '
         if ($s.Feitos) { $script:C.Reiniciar.Visibility = 'Visible'; if (-not $script:C.Otimizar.IsEnabled) { $script:C.Otimizar.Visibility = 'Collapsed' } }
     } else {
-        $script:C.Titulo.Text = if ($n) { "$n $(if ($n -eq 1) { 'coisa' } else { 'coisas' }) para corrigir" } else { 'Tudo que dá para corrigir sozinho já está certo' }
+        $script:C.Titulo.Text = if ($n) { "$(Format-Conta $n 'coisa' 'coisas') para corrigir" } else { 'Tudo que dá para corrigir sozinho já está certo' }
         $script:C.Andamento.Text = "$($script:Linhas.Count) pontos verificados. $resto"
         if ($script:Etapa -eq 'desfazer') {
-            $s = $v.Saida; $script:C.Titulo.Text = "Desfeito: $($s.Desfeitos) configurações voltaram ao que eram"
+            $s = $v.Saida; $script:C.Titulo.Text = "Desfeito: $(Format-Conta $s.Desfeitos 'configuração voltou ao que era' 'configurações voltaram ao que eram')"
             $script:C.Andamento.Text = (@($s.Falhas) + @($s.Mantidos) | Where-Object { $_ }) -join ' | '
         }
     }

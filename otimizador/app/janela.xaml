@@ -69,7 +69,7 @@
     </Grid>
     <StackPanel Grid.Row="1" Margin="0,16,0,8">
       <ProgressBar x:Name="Barra" Height="4" IsIndeterminate="True" Background="#262B38" Foreground="#2F7BEA" BorderThickness="0"/>
-      <TextBlock x:Name="Andamento" Text="Abrindo..." Foreground="#A3ABBD" TextTrimming="CharacterEllipsis" Margin="0,8,0,0"/>
+      <TextBlock x:Name="Andamento" Text="Abrindo..." Foreground="#A3ABBD" TextWrapping="Wrap" Margin="0,8,0,0"/>
     </StackPanel>
     <ScrollViewer x:Name="Rolagem" Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0" Focusable="False">
       <StackPanel x:Name="Grupos"/>

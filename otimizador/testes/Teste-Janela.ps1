@@ -36,16 +36,16 @@ $bt = Esperar { $x = Achar $janela 'AutomationIdProperty' 'Otimizar'; if ($x -an
 Write-Host "Depois da análise: $(Titulo) | $($bt.Current.Name)"; Foto '2-analisado'
 if ((Titulo) -notmatch 'para corrigir') { throw 'Deveria haver coisas para corrigir' }
 Clicar $bt; Start-Sleep 2; Foto '3-otimizando'
-Esperar { (Titulo) -match 'correções feitas' } 400 'a otimização terminar' | Out-Null
+Esperar { (Titulo) -match 'correç(ão|ões) feita' } 400 'a otimização terminar' | Out-Null
 $t = Titulo; Write-Host "Depois de otimizar: $t"; Foto '4-pronto'
-if ($t -notmatch '^Pronto') { throw "Esperava 'Pronto', veio: $t" }
+if ($t -notmatch '^Pronto') { [regex]::Matches([IO.File]::ReadAllText("$($script:PastaDados)\relatorios\ultimo.html"), '<tr><td class="falhou.*?</tr>') | ForEach-Object { Write-Host $_.Value }; throw "Esperava 'Pronto', veio: $t" }
 
 # Invoke num botão que abre caixa de mensagem só volta quando ela fecha: clica por outro processo.
 $j = Start-Job { param($h) Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $w = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]$h)
     $b = $w.FindFirst('Descendants', (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::AutomationIdProperty), 'Desfazer'))
     $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } -ArgumentList $janela.Current.NativeWindowHandle
-$sim = Esperar { Achar $janela 'AutomationIdProperty' '6' } 60 'a pergunta do desfazer'   # 6 = IDYES
+$sim = Esperar { $x = Achar $janela 'ClassNameProperty' '#32770'; if ($x) { Achar $x 'AutomationIdProperty' '6' } } 60 'a pergunta do desfazer'   # 6 = IDYES
 Foto '5-pergunta'; Clicar $sim
 Esperar { (Titulo) -match '^Desfeito' -and (Achar $janela 'AutomationIdProperty' 'Analisar').Current.IsEnabled } 180 'desfazer' | Out-Null
 Write-Host "Depois de desfazer: $(Titulo)"; Foto '6-desfeito'

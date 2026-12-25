@@ -331,3 +331,4 @@ function New-PontoRestauracao {
 function Format-Tamanho([double]$Bytes) {
     if ($Bytes -ge 1GB) { '{0:N1} GB' -f ($Bytes / 1GB) } else { '{0:N0} MB' -f ($Bytes / 1MB) }
 }
+function Format-Conta([int]$N, [string]$Um, [string]$Varios) { "$N $(if ($N -eq 1) { $Um } else { $Varios })" }

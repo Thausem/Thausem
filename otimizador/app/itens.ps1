@@ -250,7 +250,7 @@ function Get-Catalogo {
         Aplicar = { Enable-Tarefa '\Microsoft\Windows\Defrag\' 'ScheduledDefrag' }
     }
     New-ItemApp @{ Id = 'visual'; Categoria = 'Desempenho'; Nivel = 'opcional'; Nome = 'Menos transparência e animações'
-        Porque = 'Alivia PCs com pouca memória. Num PC forte a diferença é só visual, por isso lá vem desmarcado.'
+        Porque = 'Alivia PCs com pouca memória ou processador simples. Num PC forte a diferença é só visual.'
         Dados = @{ Bom = 'Já reduzidas'; Ruim = 'Ligadas'; Valores = @(
                 @('HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'EnableTransparency', 0, 'DWord', 1),
                 @('HKCU\Control Panel\Desktop\WindowMetrics', 'MinAnimate', '0', 'String', '1'),
