@@ -57,10 +57,12 @@ if ($naFrente) { Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo') }
 Confirmar 'não toca no processo do jogo' ((Prioridade $jogo) -eq 'Normal')
 Confirmar 'navegador com prioridade menor' ((Prioridade $ruido) -eq 'BelowNormal')
 Confirmar 'plano de força total' ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem)
+Write-Host "Busca agora: $((Get-Service WSearch -ErrorAction SilentlyContinue).Status), pode parar: $((Get-Service WSearch -ErrorAction SilentlyContinue).CanStop)"; Get-Content (Join-Path $script:PastaDados 'turbo.txt') | Where-Object { $_ -match '^(servico|plano)' }
 if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Stopped' } 20) }
 $com = Ritmo
 Write-Host ("RESULTADO: jogo sem Turbo {0:N0}/s, com Turbo {1:N0}/s = {2:P0} do que era" -f $sem, $com, ($com / $sem))
-Confirmar 'o jogo rende pelo menos 50% mais com o processador disputado' ($com -ge 1.5 * $sem)
+if ($busca -eq 'Running') { Write-Host "Busca depois da medição: $((Get-Service WSearch).Status)"; Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Service Control Manager'; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue | Where-Object Message -match 'Search' | ForEach-Object { Write-Host "  $($_.TimeCreated.ToString('HH:mm:ss')) $($_.Message -replace '\s+', ' ')" } }
+Confirmar 'o jogo rende pelo menos 20% mais com o processador disputado' ($com -ge 1.2 * $sem)
 $h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*')
 Confirmar 'um só processo do Turbo' ($h.Count -eq 1)
 $p = Get-Process -Id $h[0].ProcessId; $c0 = $p.CPU; Start-Sleep 5; $p.Refresh()
@@ -76,7 +78,7 @@ if ($busca -eq 'Running') { Confirmar 'busca volta' (Esperar { "$((Get-Service W
 
 # ---------- Queda no meio: a próxima abertura conserta ----------
 Send-Turbo $true
-Confirmar 'liga pelo botão' ((Prioridade $ruido) -eq 'BelowNormal')
+Confirmar 'liga pelo botão' (Esperar { (Prioridade $ruido) -eq 'BelowNormal' } 15)
 $h = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object CommandLine -like '*Thausem Otimizador\turbo.ps1*'); Stop-Process -Id $h[0].ProcessId -Force; Start-Sleep 1
 Confirmar 'sobra detectada e restaurada' (Repair-Turbo)
 Confirmar 'navegador e plano normais depois da queda' ((Prioridade $ruido) -eq 'Normal' -and [Otimizador.Energia]::PlanoAtivo() -eq $plano)

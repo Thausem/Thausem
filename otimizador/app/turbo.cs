@@ -149,7 +149,7 @@ namespace Otimizador
                     using (var s = new ServiceController(n))
                         if (s.Status == ServiceControllerStatus.Running && s.CanStop) { _parados.Add(n); Salvar(); s.Stop(); }
                 }
-                catch (Exception) { }   // não existe ou o Windows não deixa
+                catch (Exception) { if (_parados.Remove(n)) Salvar(); }   // não existe ou o Windows não deixa
             }
             AcalmarFundo(jogo);
             Salvar();
