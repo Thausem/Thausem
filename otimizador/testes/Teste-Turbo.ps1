@@ -47,8 +47,11 @@ public static class U {
 '@
 $nucleos = [Environment]::ProcessorCount; $conta = "$env:RUNNER_TEMP\conta.txt"; $sinal = "$env:RUNNER_TEMP\abrir.txt"; $normal = 'Normal|2|5|0|0'
 function Abas { @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe' and ParentProcessId=$($nav.Id)" | Sort-Object CreationDate | ForEach-Object ProcessId) }
+# O jogo falso usa os mesmos arquivos ao mesmo tempo: se bater na hora, tenta de novo.
+function Insistir([scriptblock]$C) { for ($n = 0; ; $n++) { try { $v = & $C; if ("$v" -ne '') { return $v } } catch { if ($n -gt 500) { throw } }; Start-Sleep -Milliseconds 10 } }
+function Contagem { [long](Insistir { [IO.File]::ReadAllText($conta) }) }
 # Quanto o jogo rende com várias tarefas pesadas, com metade e com uma só, que é o caso mais comum.
-function Ritmos { foreach ($a in $nucleos, ($nucleos / 2), 1) { [IO.File]::WriteAllText("$conta.ativos", "$a"); Start-Sleep 1; $i = [long][IO.File]::ReadAllText($conta); $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 5; ([long][IO.File]::ReadAllText($conta) - $i) / $t.Elapsed.TotalSeconds } }
+function Ritmos { foreach ($a in $nucleos, ($nucleos / 2), 1) { [void](Insistir { [IO.File]::WriteAllText("$conta.ativos", "$a"); 'ok' }); Start-Sleep 1; $i = Contagem; $t = [Diagnostics.Stopwatch]::StartNew(); Start-Sleep 5; ((Contagem) - $i) / $t.Elapsed.TotalSeconds } }
 
 # Com erro ou sem, os programas falsos sempre fecham: soltos, eles tomam o processador todo e o CI trava sem nem mostrar o erro.
 function Fechar-Falsos { Get-Process chrome, jogo, pelo-principal, pela-aba -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Navegador\*' -or $_.Path -like 'C:\Jogos\*' -or $_.Path -like 'C:\Outro\*' } | Stop-Process -Force }

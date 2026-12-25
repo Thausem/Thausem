@@ -61,17 +61,3 @@ jobs:
         with:
           name: fotos-${{ matrix.so }}
           path: ${{ runner.temp }}\fotos
-
-  defender:   # temporário: o Defender muda o próprio driver de rede ao se atualizar, sem o app por perto?
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3] } }
-    runs-on: windows-11-arm
-    timeout-minutes: 15
-    steps:
-      - shell: powershell
-        run: |
-          function Ver { $r = @{}; foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { if ($k.PSChildName -match '^(Wd|Ksl|MsSec|WinDefend|Sense)') { $r[$k.PSChildName] = $k.GetValue('Start') } }; $r }
-          $a = Ver; $a.GetEnumerator() | Sort-Object Name | ForEach-Object { Write-Output "ANTES $($_.Name) $($_.Value)" }
-          $s = Get-MpComputerStatus; Write-Output "VERSAO $($s.AMProductVersion) definicoes $($s.AntivirusSignatureVersion) de $($s.AntivirusSignatureLastUpdated)"
-          $t = [Diagnostics.Stopwatch]::StartNew(); $j = Start-Job { Update-MpSignature }
-          while ($t.Elapsed.TotalSeconds -lt 420) { Start-Sleep 5; $b = Ver; foreach ($k in @($b.Keys) + @($a.Keys) | Select-Object -Unique) { if ($a[$k] -ne $b[$k]) { Write-Output "MUDOU $([int]$t.Elapsed.TotalSeconds) s: $k $($a[$k]) -> $($b[$k])" } }; $a = $b }
-          $s = Get-MpComputerStatus; Write-Output "DEPOIS $($s.AMProductVersion) definicoes $($s.AntivirusSignatureVersion)"
