@@ -80,6 +80,7 @@ sealed class Coleta
     readonly Lazy<List<ManagementObject>> _discos = new(() => Wmi.Tentar(Wmi.Discos, "SELECT * FROM MSFT_PhysicalDisk"));
     readonly Lazy<List<PlacaRede>> _rede = new(Thausem.Rede.Listar);
     readonly Lazy<List<string>> _jogos = new(PastasDeJogos.Listar);
+    readonly Lazy<List<(string Nome, string Completo)>> _apps = new(Loja.Pacotes);
     readonly Lazy<Dictionary<string, int>> _eventos = new(Eventos.Contar);
 
     public Dictionary<string, Servico> Serv => _servicos.Value;
@@ -89,6 +90,7 @@ sealed class Coleta
     public List<ManagementObject> Discos => _discos.Value;
     public List<PlacaRede> Rede => _rede.Value;
     public List<string> Jogos => _jogos.Value;
+    public List<(string Nome, string Completo)> Apps => _apps.Value;
     public Dictionary<string, int> Erros => _eventos.Value;
 
     // Vale a pena desligar? Só se liga junto com o PC ou se já rodou alguma vez desde então.

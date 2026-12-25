@@ -5,12 +5,12 @@ O que depende de você (BIOS, cabo, driver, peça gasta) ele aponta e explica.
 
 ## Como usar
 
-1. Se baixou em ZIP: clique com o botão direito no arquivo, **Propriedades**, marque **Desbloquear** e dê OK. Depois, **Extrair tudo**.
-2. Abra a pasta `otimizador` e dê dois cliques em **`Turbo-Boost.bat`**. Clique em **Sim** quando o Windows pedir permissão.
-3. Na primeira vez, otimize o Windows: quando a análise terminar, escolha o modo, passe o olho na lista e clique em **Otimizar tudo**.
-4. Clique em **Reiniciar agora**. Uns 5 minutos depois de ligar, abra o app de novo para ver as medições de antes e depois.
+É um arquivo só, `Turbo-Boost.exe`. Não precisa instalar nada.
 
-5. No dia a dia, clique em **Ligar Turbo** antes de jogar, ou marque **Ligar sozinho quando eu abrir um jogo** e esqueça.
+1. Dê dois cliques em **`Turbo-Boost.exe`** e clique em **Sim** quando o Windows pedir permissão. Se aparecer "O Windows protegeu o seu PC", clique em **Mais informações** e em **Executar assim mesmo**: isso acontece com todo programa novo sem assinatura paga.
+2. Na primeira vez, otimize o Windows: quando a análise terminar (uns 15 segundos), escolha o modo, passe o olho na lista e clique em **Otimizar tudo**.
+3. Clique em **Reiniciar agora**. Uns 5 minutos depois de ligar, abra o app de novo para ver as medições de antes e depois.
+4. No dia a dia, clique em **Ligar Turbo** antes de jogar, ou marque **Ligar sozinho quando eu abrir um jogo** e esqueça.
 
 Os reparos (DISM, SFC, disco) podem demorar bastante. Para pular, desmarque os itens com "(demora)".
 
@@ -20,14 +20,15 @@ Enquanto está ligado:
 
 - o processador trabalha em força total (só na tomada; em Ryzen X3D de dois blocos o plano não muda, porque pioraria);
 - navegador, launchers, nuvem e parecidos passam para a prioridade baixa e o modo econômico, então o jogo passa na frente. O processo do jogo não é tocado;
+- esses programas ficam só em um terço dos núcleos do processador (num Ryzen de 6 núcleos, 2). O jogo continua podendo usar todos, e os outros 4 ficam só para ele;
 - busca, telemetria e downloads do Windows ficam pausados;
 - o relógio do Windows trabalha a 0,5 ms, para quadros mais regulares.
 
 Nada é fechado. Discord, OBS, Spotify, som, periféricos, antivírus e anticheat não são tocados. Quando o jogo fecha, ou você desliga,
 tudo volta ao que era. Se faltar luz no meio, o app devolve na próxima vez que abrir.
 
-O automático reconhece jogos da Steam, Epic, Xbox, GOG, EA, Ubisoft e Riot, e fica num ícone de raio perto do relógio.
-Ele se instala em `C:\Program Files\Thausem Otimizador` e cria a tarefa agendada "Thausem Turbo"; desmarcar a opção remove a tarefa.
+O automático reconhece jogos da Steam, Epic, Xbox, GOG, EA, Ubisoft e Riot, e fica num ícone de raio perto do relógio. Parado, ele dorme: usa poucos MB e nenhum processador.
+Ele se copia para `C:\Program Files\Thausem Otimizador` e cria a tarefa agendada "Thausem Turbo"; desmarcar a opção remove a tarefa.
 
 O ganho aparece quando algo disputa o processador com o jogo (navegador aberto, download, launcher). Com o PC já ocioso, a diferença é pequena.
 
@@ -53,15 +54,15 @@ Se você tem o **FACEIT**, a virtualização de segurança não vem marcada, por
 
 ## O que ele analisa
 
-- **Processador e núcleo:** plano e modo de energia, velocidade mínima e máxima, núcleos dormindo, turbo, limitação por programa, prioridade de jogos, divisão entre programas, limites no boot, integridade de memória.
+- **Processador e núcleo:** plano e modo de energia, velocidade mínima e máxima, núcleos dormindo, turbo, modo econômico dos programas de fundo, prioridade de jogos, divisão entre programas, limites no boot, virtualização de segurança.
 - **Memória e disco:** memória virtual, compressão, agrupamento de serviços, TRIM, datas de acesso, hibernação, otimização semanal.
 - **Serviços e tarefas:** serviços essenciais desligados, serviços dispensáveis, serviços de outros programas, telemetria, Recall, peso do antivírus, impressão, indexação.
 - **Jogos e tela:** Hz do monitor (com confirmação de 20 s), Modo de Jogo, jogos em janela, HAGS, interrupções da placa, Resizable BAR e Smart Access Memory, slot, driver, MPO, gravação, mouse.
 - **Inicialização:** cada programa que abre com o Windows, inicialização rápida, reinício pendente.
 - **Rede:** economia da placa, limite durante áudio, ajuste automático, Nagle, cabo, estabilidade até o roteador, DNS.
 - **Tweaks avançados:** temporizador preciso, Fault Tolerant Heap, troca do driver AMD pelo Windows Update, captura da Game Bar, USB que dorme, moderação de interrupções da rede, gravadores de diagnóstico, nomes 8.3, tempo para desligar, destaques da busca, Chrome em segundo plano.
-- **Limpeza, apps de fábrica e reparos:** temporários, instaladores antigos, apps que vêm com o Windows, DISM, SFC, erros no disco.
-- **Saúde e segurança:** discos, memória sem XMP, um pente só, programas pesados, dispositivos com erro, telas azuis, bateria, versão, atualizações, antivírus, firewall, Secure Boot e TPM.
+- **Limpeza, apps de fábrica e reparos:** temporários, instaladores antigos do Windows e do driver de vídeo, apps que vêm com o Windows, DISM, SFC, erros no disco.
+- **Saúde e segurança:** cortes de velocidade feitos pela placa-mãe (calor ou energia), discos, memória sem XMP, um pente só, programas pesados, dispositivos com erro, telas azuis, bateria, versão, atualizações, antivírus, firewall, Secure Boot e TPM.
 
 ## As medições
 
@@ -91,16 +92,31 @@ e o app mostra também quando algo **piorou**. Ele não mede FPS: para isso, use
 ## Pelo terminal (como administrador)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Analisar                    # só o diagnóstico
-powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Automatico -Modo extremo    # seguro, profissional, maximo ou extremo (padrão)
-powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Desfazer                    # volta a última otimização
-powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Turbo ligar                 # ligar, desligar, automatico ou manual
+.\Turbo-Boost.exe -Analisar                    # só o diagnóstico
+.\Turbo-Boost.exe -Automatico -Modo extremo    # seguro, profissional, maximo ou extremo (padrão)
+.\Turbo-Boost.exe -Desfazer                    # volta a última otimização
+.\Turbo-Boost.exe -Turbo ligar                 # ligar, desligar, automatico ou manual
 ```
 
-`-SemReparos` pula as etapas demoradas.
+`-SemReparos` pula as etapas demoradas, e `-Json arquivo` grava o resultado para outro programa ler. O código de saída é 0 se deu tudo certo.
+Num script, espere o app terminar com `Start-Process -Wait` ou passando a saída adiante (`| Out-Host`).
 
 ## Para quem for mexer no código
 
-`app/itens.ps1`, `app/itens-pro.ps1`, `app/itens-extremo.ps1` e `app/itens-tweaks.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
-`motor.ps1` coordena, `turbo.cs` é o Turbo (processo separado) e `janela.ps1`/`janela.xaml` são a interface. Os `.ps1` precisam ser UTF-8 **com BOM**: sem ele o PowerShell 5.1 estraga os acentos.
-Os testes em `testes/` estragam o Windows de propósito e só rodam no CI.
+Um projeto C# para o .NET Framework 4.8, que já vem no Windows 11. Compila em qualquer sistema com o SDK do .NET:
+
+```
+dotnet build otimizador -c Release      # sai em otimizador/bin/Release/net48/Turbo-Boost.exe
+```
+
+| Arquivo em `src/` | O que faz |
+|---|---|
+| `Catalogo.cs` | tudo que o app verifica e corrige, um bloco por item |
+| `Historico.cs` | anota cada mudança antes de fazer e sabe desfazer |
+| `Motor.cs`, `Item.cs` | analisa em paralelo, aplica em ordem, confere e escreve o relatório |
+| `Medidas.cs` | medições de antes e depois |
+| `Turbo.cs` | o Turbo, num processo separado |
+| `Contexto.cs`, `Win.cs`, `Base.cs`, `Limpador.cs` | o que se sabe do PC e as conversas com o Windows |
+| `Janela.cs`, `janela.xaml`, `Programa.cs` | a janela e o terminal |
+
+Os testes em `testes/` estragam o Windows de propósito, usam o `.exe` como uma pessoa usaria e só rodam no CI. Um deles confere que o app desfaz o que a versão antiga, em PowerShell, tinha feito.

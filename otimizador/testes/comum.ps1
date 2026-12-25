@@ -24,13 +24,13 @@ function Processos-Turbo { @(Get-CimInstance Win32_Process -Filter "Name='Turbo-
 
 # Tudo que o app pode mudar e o Desfazer precisa devolver, lido sem usar o app. $Valores vem do resultado da análise.
 function Fotografia([string[]]$Valores) {
-    $essential = 'BITS', 'TrustedInstaller'   # o Windows alterna estes dois sozinho entre 2 e 3
+    $doWindows = 'BITS', 'TrustedInstaller', 'IsolationSession'   # o próprio Windows muda estes: os dois primeiros alternam, o último acompanha a plataforma de máquina virtual
     $f = [ordered]@{}
-    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notin $essential) { $f["servico $($k.PSChildName)"] = "$s $([int]$k.GetValue('DelayedAutostart'))" } }
-    foreach ($t in Get-ScheduledTask) { $f["tarefa $($t.TaskPath)$($t.TaskName)"] = "$($t.State -ne 'Disabled')" }
+    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notin $doWindows) { $f["servico $($k.PSChildName)"] = "$s $([int]$k.GetValue('DelayedAutostart'))" } }
+    foreach ($t in Get-ScheduledTask) { $f["tarefa $($t.TaskPath)$($t.TaskName)"] = "$($t.State -ne 'Disabled')" }; $f.Remove('tarefa \Microsoft\Windows\Printing\PrintJobCleanupTask')   # o serviço de impressão liga e desliga esta sozinho
     foreach ($v in $Valores) { $c, $n = $v -split '\|', 2; $f["reg $v"] = "$(Ler $c $n)" }
     foreach ($l in (& bcdedit.exe /enum '{current}') -match '^\w+\s') { $n, $v = $l -split '\s+', 2; $f["boot $n"] = $v }
-    foreach ($r in 'VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All', 'Containers-DisposableClientVM') { $f["recurso $r"] = "$((Get-WindowsOptionalFeature -Online -FeatureName $r -ErrorAction SilentlyContinue).State)" }
+    foreach ($r in 'VirtualMachinePlatform', 'HypervisorPlatform', 'Microsoft-Hyper-V-All', 'Containers-DisposableClientVM') { $f["recurso $r"] = "$((Get-WindowsOptionalFeature -Online -FeatureName $r -ErrorAction SilentlyContinue).State)" -replace 'Pending|d$', '' }   # voltar um recurso só termina no reinício
     foreach ($p in Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue) { $f["rede $($p.Name) $($p.RegistryKeyword)"] = "$($p.RegistryValue)" }
     foreach ($u in Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue) { $f["usb $($u.InstanceName)"] = "$($u.Enable)" }
     $f['plano'] = Plano; $f['planos do app'] = "$(@((& powercfg.exe /list) -match $thausem).Count)"

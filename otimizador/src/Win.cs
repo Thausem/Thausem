@@ -205,14 +205,13 @@ static class Servicos
     // 2 = automático, 3 = manual, 4 = desativado, null = não existe
     public static int? Inicio(string nome) => Reg.Num(@"HKLM\SYSTEM\CurrentControlSet\Services\" + nome, "Start");
     public static bool Atrasado(string nome) => Reg.Num(@"HKLM\SYSTEM\CurrentControlSet\Services\" + nome, "DelayedAutostart") > 0;
-    public static void UsarInicio(string nome, int inicio, bool atrasado) => Com(nome, 2, s =>
+    // atrasado null = não mexer nessa marca, que só vale para quem liga junto com o PC.
+    public static void UsarInicio(string nome, int inicio, bool? atrasado) => Com(nome, 2, s =>
     {
         void Conferir(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), "Serviço " + nome); }
-        // "Atrasado" só vale para quem liga junto com o PC: sai antes de mudar o início e entra depois.
-        bool estava = Atrasado(nome); int sim = 1, nao = 0;
-        if (estava && !atrasado) Conferir(ChangeServiceConfig2W(s, 3, ref nao));
         Conferir(ChangeServiceConfigW(s, uint.MaxValue, (uint)inicio, uint.MaxValue, null, null, IntPtr.Zero, null, null, null, null));
-        if (!estava && atrasado && inicio == 2) Conferir(ChangeServiceConfig2W(s, 3, ref sim));
+        if (atrasado is not { } a || a == Atrasado(nome)) return 0;
+        int v = a ? 1 : 0; bool ok = ChangeServiceConfig2W(s, 3, ref v); if (inicio == 2) Conferir(ok);
         return 0;
     });
 
@@ -236,7 +235,7 @@ static class Servicos
     }
 }
 
-struct Processo { public int Pid, Sessao; public string Nome; public long Cpu, Memoria, Nasceu; }
+struct Processo { public int Pid, Pai, Sessao; public string Nome; public long Cpu, Memoria, Nasceu; }
 
 static unsafe class Processos
 {
@@ -267,7 +266,7 @@ static unsafe class Processos
                     int letras = *(ushort*)(p + 0x38) / 2;
                     l.Add(new Processo
                     {
-                        Pid = (int)*(long*)(p + 0x50), Sessao = *(int*)(p + 0x64), Cpu = *(long*)(p + 0x28) + *(long*)(p + 0x30), Memoria = *(long*)(p + 0x90), Nasceu = *(long*)(p + 0x20),
+                        Pid = (int)*(long*)(p + 0x50), Pai = (int)*(long*)(p + 0x58), Sessao = *(int*)(p + 0x64), Cpu = *(long*)(p + 0x28) + *(long*)(p + 0x30), Memoria = *(long*)(p + 0x90), Nasceu = *(long*)(p + 0x20),
                         Nome = letras == 0 ? "" : new string(*(char**)(p + 0x40), 0, letras)
                     });
                     if (*(uint*)p == 0) break;

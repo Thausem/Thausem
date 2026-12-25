@@ -40,7 +40,9 @@ static class Catalogo
     public static List<Item> Montar()
     {
         var l = new List<Item>(140);
-        foreach (var parte in new Func<IEnumerable<Item>>[] { Desempenho, Nucleo_, Jogos, Memoria, Partidas, ServicosETarefas, Rede_, Interface_, Apps, Limpeza, Reparos, Saude, Seguranca }) l.AddRange(parte());
+        foreach (var parte in new Func<IEnumerable<Item>>[] { Desempenho, Nucleo_, Jogos, Memoria, Partidas, ServicosETarefas, Rede_, Interface_, Apps, Limpeza, Reparos, Saude, Seguranca })
+            try { l.AddRange(parte()); }
+            catch (Exception e) { l.Add(new() { Id = "erro:" + parte.Method.Name, Categoria = "Não verificado", Nome = parte.Method.Name.Trim('_'), Porque = "O Windows não respondeu a esta parte da análise. O resto continua valendo.", Verificar = () => throw e }); }
         for (int n = 0; n < l.Count; n++)
         {
             l[n].Ordem = n;
@@ -531,7 +533,7 @@ static class Catalogo
             {
                 var erros = new List<string>();
                 foreach (var t in TarefasLigadas()) try { Mudar.Tarefa(t.Pasta, t.Nome, false); } catch (Exception e) when (e is UnauthorizedAccessException or COMException) { erros.Add(t.Nome); }
-                if (erros.Count > 0) throw new Exception("O Windows não deixou desligar: " + erros.Juntar());
+                if (erros.Count > 0) throw new Falha("O Windows não deixou desligar: " + erros.Juntar());
             }
         };
         // Gravadores de diagnóstico que ligam junto com o Windows. O que mede o tempo para ligar (WdiContextLog) fica.
@@ -711,13 +713,12 @@ static class Catalogo
         const string c = "Apps de fábrica";
         if (P.MesmoUsuario)
         {
-            var tem = Loja.Pacotes();
-            foreach (var a in DeFabrica.Where(a => tem.Any(p => Bate(p.Nome, a.Pacote))))
+            foreach (var a in DeFabrica.Where(a => C.Apps.Any(p => Bate(p.Nome, a.Pacote))))
                 yield return new()
                 {
                     Id = "app:" + a.Pacote.Trim('^', '$'), Categoria = c, Nivel = a.Nivel, Definitivo = true, Nome = "Remover: " + a.Nome, Porque = "Libera espaço e evita atualizações e processos de fundo. O Desfazer não traz de volta; para isso, instale pela Microsoft Store.",
-                    Verificar = () => Loja.Pacotes().Any(p => Bate(p.Nome, a.Pacote)) ? Falta("Instalado") : Ok("Removido"),
-                    Aplicar = _ => { foreach (var p in Loja.Pacotes().Where(p => Bate(p.Nome, a.Pacote))) Loja.Remover(p.Completo); }
+                    Verificar = () => C.Apps.Any(p => Bate(p.Nome, a.Pacote)) ? Falta("Instalado") : Ok("Removido"),
+                    Aplicar = _ => { foreach (var p in C.Apps.Where(p => Bate(p.Nome, a.Pacote))) Loja.Remover(p.Completo); }
                 };
         }
         yield return new()
@@ -863,9 +864,9 @@ static class Catalogo
             Id = "pesados", Categoria = c, Nome = "Programas pesando agora", Porque = "Mostra o que está consumindo processador ou memória neste momento.",
             Verificar = () =>
             {
-                double livre = Math.Round(100.0 * Sistema.RamLivre / P.RamBytes); static string Nome(string n) => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n;
-                string t = $"Memória livre: {livre}%. Maiores: {Medidas.Abertos.GroupBy(p => p.Nome).Select(g => (g.Key, M: g.Sum(p => p.Memoria))).OrderByDescending(g => g.M).Take(3).Select(g => $"{Nome(g.Key)} {Texto.Tamanho(g.M)}").Juntar()}";
-                if (Medidas.Pesados.Count > 0) return Avisa($"{Medidas.Pesados.Select(p => $"{Nome(p.Nome)} usando {p.Uso:0}% do processador").Juntar()}. {t}", "Se não é algo que você está usando agora, feche o programa ou passe o antivírus.");
+                double livre = Math.Round(100.0 * Sistema.RamLivre / P.RamBytes);
+                string t = $"Memória livre: {livre}%. Maiores: {Medidas.Abertos.GroupBy(p => p.Nome).Select(g => (g.Key, M: g.Sum(p => p.Memoria))).OrderByDescending(g => g.M).Take(3).Select(g => $"{g.Key.SemExe()} {Texto.Tamanho(g.M)}").Juntar()}";
+                if (Medidas.Pesados.Count > 0) return Avisa($"{Medidas.Pesados.Select(p => $"{p.Nome.SemExe()} usando {p.Uso:0}% do processador").Juntar()}. {t}", "Se não é algo que você está usando agora, feche o programa ou passe o antivírus.");
                 return livre < 15 ? Avisa(t, "Feche o que não está usando. Se isso é comum, vale ter mais memória.") : Ok(t);
             }
         };

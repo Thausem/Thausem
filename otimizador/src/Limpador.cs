@@ -1,8 +1,10 @@
 // O que mexe em arquivos e apps: limpeza de pastas e remoção de apps da Loja.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 
 namespace Thausem;
@@ -38,15 +40,21 @@ static class Limpador
 
 static class Loja
 {
-    const string Lista = @"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-
-    // Nome completo: Nome_versão_arquitetura_recurso_editora. Pacotes de recurso (idioma, escala) vêm com o campo do meio preenchido.
-    public static List<(string Nome, string Completo)> Pacotes() => Reg.Chaves(Lista).Select(p => (p, x: p.Split('_'))).Where(p => p.x.Length == 5 && p.x[3] is "" or "neutral").Select(p => (p.x[0], p.p)).ToList();
-
+    const string Area = "Windows.Management.Deployment";
     static Type Tipo(string nome, string area) => Type.GetType($"{nome}, {area}, ContentType=WindowsRuntime", true);
+
+    // Os apps desta conta, pela mesma API do Get-AppxPackage. O registro não lista todos.
+    public static List<(string Nome, string Completo)> Pacotes()
+    {
+        Type g = Tipo(Area + ".PackageManager", Area), tipos = Tipo(Area + ".PackageTypes", Area); var id = Tipo("Windows.ApplicationModel.Package", "Windows.ApplicationModel").GetProperty("Id");
+        PropertyInfo nome = id.PropertyType.GetProperty("Name"), completo = id.PropertyType.GetProperty("FullName"); var l = new List<(string, string)>();
+        var todos = (IEnumerable)g.GetMethod("FindPackagesForUserWithPackageTypes", new[] { typeof(string), tipos }).Invoke(Activator.CreateInstance(g), new[] { "", Enum.ToObject(tipos, 1) });   // 1 = só os apps, sem bibliotecas nem idiomas
+        foreach (object p in todos) { object x = id.GetValue(p); l.Add(((string)nome.GetValue(x), (string)completo.GetValue(x))); }
+        return l;
+    }
     public static void Remover(string pacote)
     {
-        var t = Tipo("Windows.Management.Deployment.PackageManager", "Windows.Management.Deployment"); var info = Tipo("Windows.Foundation.IAsyncInfo", "Windows.Foundation");
+        var t = Tipo(Area + ".PackageManager", Area); var info = Tipo("Windows.Foundation.IAsyncInfo", "Windows.Foundation");
         object op = t.GetMethod("RemovePackageAsync", new[] { typeof(string) }).Invoke(Activator.CreateInstance(t), new object[] { pacote });
         int Estado() => Convert.ToInt32(info.GetProperty("Status").GetValue(op));
         for (int n = 0; Estado() == 0 && n < 1200; n++) Thread.Sleep(100);

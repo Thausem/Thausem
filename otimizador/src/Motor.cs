@@ -11,7 +11,7 @@ using System.Threading;
 
 namespace Thausem;
 
-sealed class Resumo { public int Feitos, Falhas, Pulados; public bool Reiniciar, Parado; public string Ponto = "criado"; }
+sealed class Resumo { public int Feitos, Falhas, Pulados; public bool Reiniciar, Parado; public string Ponto = "criado"; public long MsPonto; }
 
 static class Motor
 {
@@ -67,7 +67,9 @@ static class Motor
         try
         {
             Ctx.Avisar("Criando um ponto de restauração do Windows...");
+            var relogio = Stopwatch.StartNew();
             try { PontoDeRestauracao(); } catch (Exception e) { x.Ponto = $"não foi possível criar ({e.Message})"; Ctx.Avisar("Sem ponto de restauração; sigo com o histórico do app, que também desfaz."); }
+            x.MsPonto = relogio.ElapsedMilliseconds;
             for (int n = 0; n < fila.Count; n++)
             {
                 var i = fila[n]; if (Parar()) { x.Parado = true; break; }
@@ -75,14 +77,14 @@ static class Motor
                 i.Fase = Fase.Fazendo; Publicar(i);
                 bool tela = i.Id.StartsWith("hz:");
                 if (tela && ConfirmarTela == null) { i.Nota = "Precisa de alguém olhando a tela. Faça pela janela do app."; Fechar(Fase.Pulado); continue; }
-                Historico.Item = i.Id; i.Nota = ""; var fase = Fase.Feito;
+                Historico.Item = i.Id; i.Nota = ""; var fase = Fase.Feito; relogio.Restart();
                 try
                 {
                     i.Aplicar(i);
                     if (tela && !ConfirmarTela()) { Historico.DesfazerAtual(); fase = Fase.Pulado; i.Nota = "Você não confirmou a imagem, então voltei à taxa anterior."; }
                 }
                 catch (Exception e) { fase = Fase.Falhou; i.Nota = e.Message; }
-                Ctx.Coleta = new Coleta(); i.Receber(Verificar(i));
+                Ctx.Coleta = new Coleta(); i.Receber(Verificar(i)); i.MsAplicar = relogio.ElapsedMilliseconds;
                 // Só digo "feito" se a verificação nova confirmar.
                 if (fase == Fase.Feito && i.Estado is Estado.Pendente or Estado.Erro)
                     if (i.Categoria == "Limpeza") i.Nota += " O resto está em uso."; else { fase = Fase.Falhou; i.Nota = "O Windows não aceitou a mudança."; }
@@ -155,11 +157,11 @@ small{opacity:.75;display:block}.ok,.feito{color:#1a8f55}.aviso,.pendente,.pulad
     public static void GravarJson(string arquivo, Resumo x, double segundos) => Json.Gravar(arquivo, new Dictionary<string, object>
     {
         ["windows"] = Ctx.Pc.Windows, ["pc"] = Ctx.Pc.Resumo, ["segundosAnalise"] = Math.Round(segundos, 1), ["medidas"] = Medidas.Atual,
-        ["feitos"] = x?.Feitos, ["falhas"] = x?.Falhas, ["pulados"] = x?.Pulados, ["reiniciar"] = x?.Reiniciar, ["ponto"] = x?.Ponto,
+        ["feitos"] = x?.Feitos, ["falhas"] = x?.Falhas, ["pulados"] = x?.Pulados, ["reiniciar"] = x?.Reiniciar, ["ponto"] = x?.Ponto, ["msPonto"] = x?.MsPonto,
         ["itens"] = Motor.Itens.Select(i => new Dictionary<string, object>
         {
             ["id"] = i.Id, ["categoria"] = i.Categoria, ["nome"] = i.Nome, ["nivel"] = i.Nivel.ToString(), ["estado"] = i.Estado.ToString(), ["fase"] = i.Fase.ToString(), ["fps"] = i.Fps.ToString(),
-            ["atual"] = i.Atual, ["nota"] = i.Nota, ["dica"] = i.Dica, ["link"] = i.Link, ["ms"] = i.Ms, ["valores"] = i.Valores.Select(v => $"{Reg.Real(v.Chave)}|{v.Nome}").ToArray()
+            ["atual"] = i.Atual, ["nota"] = i.Nota, ["dica"] = i.Dica, ["link"] = i.Link, ["ms"] = i.Ms, ["msAplicar"] = i.MsAplicar, ["valores"] = i.Valores.Select(v => $"{Reg.Real(v.Chave)}|{v.Nome}").ToArray()
         }).ToArray()
     });
 }

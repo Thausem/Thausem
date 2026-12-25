@@ -59,6 +59,7 @@ $valores = @($r.itens | ForEach-Object valores) + $soltos | Where-Object { $_ } 
 # ---------- Otimização ----------
 $o = App "-Automatico -SemReparos -Json $json"; $r = [IO.File]::ReadAllText($json) | ConvertFrom-Json; $i = @{}; foreach ($x in $r.itens) { $i[$x.id] = $x }
 Write-Host "Otimização em $($o.Segundos) s: $($r.feitos) feitos, $($r.falhas) falhas, $($r.pulados) pulados, ponto de restauração $($r.ponto)"
+Write-Host "Mais demorados: ponto de restauração $([math]::Round($r.msPonto / 1000, 1)) s, $(($r.itens | Sort-Object msAplicar -Descending | Select-Object -First 10 | ForEach-Object { "$($_.id) $([math]::Round($_.msAplicar / 1000, 1)) s" }) -join ', ')"
 foreach ($x in $r.itens | Where-Object fase -ne 'Nada') { Confirmar "aplica $($x.id) ($($x.fase): $($x.nota))" ($x.fase -eq 'Feito' -or ($x.fase -eq 'Pulado' -and $x.id -like 'hz:*')) }
 $faltou = @($r.itens | Where-Object { $_.estado -eq 'Pendente' -and $_.fase -eq 'Nada' -and $_.nivel -notin 'Opcional' -and $_.id -notin 'integridade', 'chkdsk', 'componentes' }); Confirmar "nada do Extremo ficou para trás ($($faltou.id -join ', '))" (-not $faltou.Count)
 Confirmar 'código de saída certo' ($o.Codigo -eq [int]($r.falhas -gt 0)); Confirmar 'plano próprio ativo' ((Plano) -eq $thausem)
@@ -75,6 +76,10 @@ Confirmar 'temporário velho sumiu' (-not (Test-Path "$temp\velha\grande.bin"));
 Confirmar 'apps removidos sumiram' (-not @($r.itens | Where-Object { $_.id -like 'app:*' -and $_.fase -eq 'Feito' } | Where-Object { @(Get-AppxPackage | ForEach-Object Name) -match [regex]::Escape($_.id.Substring(4)) }).Count)
 Confirmar 'relatório escrito' ((Get-Item "$dados\relatorios\ultimo.html").Length -gt 3000)
 Confirmar 'histórico protegido' (-not @((Get-Acl "$dados\historico").Access | Where-Object { "$($_.IdentityReference)" -match 'Users|Usu' -and "$($_.FileSystemRights)" -match 'Write|Modify|Full' }).Count)
+
+# O próprio Defender, já com as definições de hoje, olha o .exe.
+$mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+if ($i['antivirus'].estado -eq 'Ok' -and (Test-Path $mp)) { $v = & $mp -Scan -ScanType 3 -File $exe -DisableRemediation | Out-String; Confirmar "o Defender não acusa o .exe ($($v.Trim() -replace '\s+', ' '))" ($LASTEXITCODE -eq 0) }
 
 # ---------- De novo: não deve sobrar nada para fazer ----------
 [void](App "-Automatico -SemReparos -Json $json"); $r2 = [IO.File]::ReadAllText($json) | ConvertFrom-Json

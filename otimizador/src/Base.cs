@@ -261,5 +261,6 @@ static class Texto
     public static string Conta(int n, string um, string varios) => $"{n} {(n == 1 ? um : varios)}";
     public static string Juntar(this IEnumerable<string> l, string s = ", ") => string.Join(s, l);
     public static bool Tem(this string s, string t) => s.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0;
+    public static string SemExe(this string n) => n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n;
     public static bool Eh(this string s, string t) => string.Equals(s, t, StringComparison.OrdinalIgnoreCase);
 }

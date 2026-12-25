@@ -54,7 +54,7 @@ sealed class Item : INotifyPropertyChanged
 
     // Tela
     public event PropertyChangedEventHandler PropertyChanged;
-    public int Ordem; public Grupo Grupo; public long Ms;
+    public int Ordem; public Grupo Grupo; public long Ms, MsAplicar;
     bool _marcado, _podeMarcar;
     public bool Marcado { get => _marcado; set { _marcado = value; PropertyChanged?.Invoke(this, new(nameof(Marcado))); } }
     public bool PodeMarcar { get => _podeMarcar; set { _podeMarcar = value; PropertyChanged?.Invoke(this, new(nameof(PodeMarcar))); } }

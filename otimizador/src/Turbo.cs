@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
@@ -22,6 +23,8 @@ static class Turbo
     static readonly HashSet<string> Fundo = new(("chrome,msedge,msedgewebview2,firefox,opera,opera_gx,brave,vivaldi,steamwebhelper,EpicGamesLauncher,EpicWebHelper,EADesktop,EACefSubProcess,UbisoftConnect,UplayWebCore,upc,Battle.net,GalaxyClient,GalaxyClient Helper,"
         + "RiotClientUx,RiotClientUxRender,Riot Client,LeagueClientUx,LeagueClientUxRender,OneDrive,Dropbox,GoogleDriveFS,ms-teams,Teams,WhatsApp,WhatsApp.Root,Telegram,Slack,SearchIndexer,SearchHost,SearchProtocolHost,SearchFilterHost,Widgets,WidgetService,"
         + "PhoneExperienceHost,CompatTelRunner,OfficeClickToRun,Creative Cloud,CCXProcess,CCLibrary,AdobeIPCBroker,wallpaper32,wallpaper64,qbittorrent,uTorrent,GoogleUpdate,MicrosoftEdgeUpdate,AcroCEF,NahimicService,NahimicSvc32,NahimicSvc64").Split(','), StringComparer.OrdinalIgnoreCase);
+    // Estes abrem jogos, e prioridade baixa passa para quem eles abrirem. Recebem só o que não passa.
+    static readonly HashSet<string> AbremJogos = new("EpicGamesLauncher,EADesktop,UbisoftConnect,upc,Battle.net,GalaxyClient".Split(','), StringComparer.OrdinalIgnoreCase);
     static readonly Regex PastaDeJogo = new(@"\\(steamapps\\common|XboxGames|Epic Games|GOG Galaxy\\Games|GOG Games|EA Games|Origin Games|Ubisoft Game Launcher\\games|Rockstar Games|Battlestate Games)\\", RegexOptions.IgnoreCase),
         NomeDeJogo = new(@"\\(cs2|League of Legends|VALORANT-Win64-Shipping|FortniteClient-Win64-Shipping|RobloxPlayerBeta|r5apex(_dx12)?|Overwatch|Wow|Diablo IV|GTA5(_Enhanced)?|FiveM_.*GTAProcess|TslGame|RainbowSix(_Vulkan)?)\.exe$|\\[^\\]*minecraft[^\\]*\\.*\\javaw\.exe$", RegexOptions.IgnoreCase),
         NaoEhJogo = new(@"\\(wallpaper_engine|SteamVR|OBS Studio|Blender|Steamworks Shared|Aseprite|Soundpad|Launcher\\Portal|Epic Games\\Launcher|Rockstar Games\\Launcher|Social Club)\\|(launcher|crash\w*|setup|install\w*|updater?|report\w*|EasyAntiCheat\w*|start_protected_game)\.exe$", RegexOptions.IgnoreCase);
@@ -38,16 +41,19 @@ static class Turbo
     [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr h, int c, ref uint v, int t);
     [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long c, out long e, out long k, out long u);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageNameW(IntPtr h, uint f, StringBuilder s, ref int n);
+    [DllImport("kernel32.dll")] static extern bool GetSystemCpuSetInformation(byte[] b, int t, out int n, IntPtr p, uint f);
+    [DllImport("kernel32.dll")] static extern bool GetProcessDefaultCpuSets(IntPtr h, uint[] ids, uint t, out uint n);
+    [DllImport("kernel32.dll")] static extern bool SetProcessDefaultCpuSets(IntPtr h, uint[] ids, uint n);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("ntdll.dll")] static extern int NtSetTimerResolution(uint desejado, bool ligar, out uint atual);
     [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int c, ref uint v, int t, IntPtr n);
     [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr h, int c, ref uint v, int t);
 
-    const uint Consultar = 0x1000, Ajustar = 0x0200, Normal = 0x20, AbaixoDoNormal = 0x4000;
+    const uint Consultar = 0x1000, Ajustar = 0x2200, Normal = 0x20, AbaixoDoNormal = 0x4000;
     const int Economico = 4, PrioridadeMemoria = 0, PrioridadeDisco = 33;
 
     // O que foi mudado. Vai para o disco antes de cada mudança: se faltar luz, dá para restaurar depois.
-    struct Mexido { public int Pid; public long Nasceu; public uint Prioridade, Controle, Estado, Disco, Memoria; }
+    struct Mexido { public int Pid; public long Nasceu; public uint Prioridade, Controle, Estado, Disco, Memoria, Nucleos, Baixo; }   // Nucleos: limitei os núcleos dele. Baixo: baixei também as prioridades
     static readonly string Arquivo = Pasta.Em("turbo.txt");
     static string _plano = "", _nome = ""; static DateTime _desde;
     static readonly List<string> _parados = new();
@@ -58,7 +64,7 @@ static class Turbo
     {
         var s = new StringBuilder().Append("nome=").AppendLine(_nome).Append("desde=").AppendLine(_desde.ToString("s")).Append("plano=").AppendLine(_plano);
         foreach (string p in _parados) s.Append("servico=").AppendLine(p);
-        foreach (var i in _mexidos.Values) s.AppendLine($"processo={i.Pid}|{i.Nasceu}|{i.Prioridade}|{i.Controle}|{i.Estado}|{i.Disco}|{i.Memoria}");
+        foreach (var i in _mexidos.Values) s.AppendLine($"processo={i.Pid}|{i.Nasceu}|{i.Prioridade}|{i.Controle}|{i.Estado}|{i.Disco}|{i.Memoria}|{i.Nucleos}|{i.Baixo}");
         File.WriteAllText(Arquivo + ".tmp", s.ToString());
         if (File.Exists(Arquivo)) File.Replace(Arquivo + ".tmp", Arquivo, null); else File.Move(Arquivo + ".tmp", Arquivo);
     }
@@ -73,10 +79,11 @@ static class Turbo
             {
                 case "plano": _plano = v; break;
                 case "nome": _nome = v; break;
+                case "desde": DateTime.TryParse(v, out _desde); break;
                 case "servico": _parados.Add(v); break;
                 case "processo":
                     var p = Array.ConvertAll(v.Split('|'), ulong.Parse); uint N(int i, uint senao) => i < p.Length ? (uint)p[i] : senao;   // versões antigas gravavam menos campos
-                    _mexidos[(int)p[0]] = new Mexido { Pid = (int)p[0], Nasceu = (long)p[1], Prioridade = N(2, Normal), Controle = N(3, 0), Estado = N(4, 0), Disco = N(5, 2), Memoria = N(6, 5) }; break;
+                    _mexidos[(int)p[0]] = new Mexido { Pid = (int)p[0], Nasceu = (long)p[1], Prioridade = N(2, Normal), Controle = N(3, 0), Estado = N(4, 0), Disco = N(5, 2), Memoria = N(6, 5), Nucleos = N(7, 0), Baixo = N(8, 1) }; break;
             }
         }
     }
@@ -100,6 +107,7 @@ static class Turbo
     public static void Renomear(string nome) { _nome = nome; Salvar(); }
     public static void Desligar()
     {
+        DevolverHerdeiros(Processos.Listar());
         foreach (var i in _mexidos.Values) Devolver(i);
         if (_plano != "" && Energia.Existe(_plano)) Energia.Usar(_plano);
         foreach (string s in _parados) Servicos.Iniciar(s);
@@ -112,40 +120,78 @@ static class Turbo
     // Tira os programas de fundo do caminho. Repetido durante o jogo, para pegar os que abrirem depois.
     public static List<Processo> AcalmarFundo(int jogo)
     {
-        var todos = Processos.Listar(); var novos = new List<IntPtr>(); int antes = _mexidos.Count;
+        var todos = Processos.Listar(); DevolverHerdeiros(todos);
+        var nomes = todos.ToDictionary(p => p.Pid, p => p.Nome.SemExe()); var novos = new List<(IntPtr H, Mexido M)>(); bool mudou = false;
+        // O processo principal de um navegador abre os outros dele, e também programas de fora.
+        var principais = new HashSet<int>(todos.Where(p => nomes.TryGetValue(p.Pai, out string pai) && pai.Eh(nomes[p.Pid])).Select(p => p.Pai));
         foreach (var p in todos)
         {
-            if (p.Pid == jogo || !Fundo.Contains(p.Nome.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? p.Nome.Substring(0, p.Nome.Length - 4) : p.Nome)) continue;
+            string nome = nomes[p.Pid]; if (p.Pid == jogo || !Fundo.Contains(nome)) continue;
+            bool conheco = _mexidos.TryGetValue(p.Pid, out var m) && m.Nasceu == p.Nasceu; if (conheco && m.Baixo == 0) continue;
             IntPtr h = OpenProcess(Consultar | Ajustar, false, p.Pid);
             if (h == IntPtr.Zero) continue;   // protegido: não insiste
             // Só empurra para baixo quem está no normal: quem já se rebaixou sabe o que faz.
             if (GetPriorityClass(h) != Normal) { CloseHandle(h); continue; }
-            if (!_mexidos.TryGetValue(p.Pid, out var m) || m.Nasceu != p.Nasceu)
+            if (!conheco)
             {
                 var e = new ECONOMIA { Versao = 1 }; uint disco = 2, memoria = 5;
                 GetProcessInformation(h, Economico, ref e, 12); GetProcessInformation(h, PrioridadeMemoria, ref memoria, 4); NtQueryInformationProcess(h, PrioridadeDisco, ref disco, 4, IntPtr.Zero);
-                _mexidos[p.Pid] = new Mexido { Pid = p.Pid, Nasceu = p.Nasceu, Prioridade = Normal, Controle = e.Controle, Estado = e.Estado, Disco = disco, Memoria = memoria };
+                bool livre = GetProcessDefaultCpuSets(h, null, 0, out uint seus) && seus == 0;   // quem escolheu os próprios núcleos fica com eles
+                mudou = true; _mexidos[p.Pid] = m = new Mexido
+                {
+                    Pid = p.Pid, Nasceu = p.Nasceu, Prioridade = Normal, Controle = e.Controle, Estado = e.Estado, Disco = disco, Memoria = memoria,
+                    Nucleos = livre && NucleosDoFundo.Length > 0 ? 1u : 0, Baixo = AbremJogos.Contains(nome) || principais.Contains(p.Pid) ? 0u : 1
+                };
             }
-            novos.Add(h);
+            novos.Add((h, m));
         }
-        if (_mexidos.Count != antes) Salvar();
-        foreach (IntPtr h in novos) { Usar(h, AbaixoDoNormal, 1, 1, 1, 2); CloseHandle(h); }   // modo econômico, disco e memória em prioridade baixa
+        if (mudou) Salvar();
+        foreach (var (h, m) in novos)
+        {
+            Economia(h, 1, 1);
+            if (m.Nucleos == 1) SetProcessDefaultCpuSets(h, NucleosDoFundo, (uint)NucleosDoFundo.Length);
+            if (m.Baixo == 1) Prioridades(h, AbaixoDoNormal, 1, 2);
+            CloseHandle(h);
+        }
         return todos;
     }
-    static void Usar(IntPtr h, uint prioridade, uint controle, uint estado, uint disco, uint memoria)
+    // Quem nasce de um programa rebaixado nasce rebaixado também: volta ao normal.
+    static void DevolverHerdeiros(List<Processo> todos)
     {
-        var e = new ECONOMIA { Versao = 1, Controle = controle, Estado = estado };
-        SetPriorityClass(h, prioridade); SetProcessInformation(h, Economico, ref e, 12); SetProcessInformation(h, PrioridadeMemoria, ref memoria, 4); NtSetInformationProcess(h, PrioridadeDisco, ref disco, 4);
+        long desde = _desde.ToUniversalTime().ToFileTimeUtc();
+        foreach (var p in todos)
+        {
+            if (p.Nasceu < desde || _mexidos.ContainsKey(p.Pid) || !_mexidos.TryGetValue(p.Pai, out var pai) || pai.Baixo == 0 || p.Nasceu < pai.Nasceu) continue;
+            IntPtr h = OpenProcess(Consultar | Ajustar, false, p.Pid); if (h == IntPtr.Zero) continue;
+            if (GetPriorityClass(h) == AbaixoDoNormal) Prioridades(h, pai.Prioridade, pai.Disco, pai.Memoria);
+            CloseHandle(h);
+        }
     }
     static void Devolver(Mexido i)
     {
         IntPtr h = OpenProcess(Consultar | Ajustar, false, i.Pid); if (h == IntPtr.Zero) return;
         if (Nasceu(h) == i.Nasceu)   // senão, o número foi reaproveitado por outro programa
         {
-            uint agora = GetPriorityClass(h);
-            Usar(h, agora == AbaixoDoNormal ? i.Prioridade : agora, i.Controle, i.Estado, i.Disco, i.Memoria);
+            Economia(h, i.Controle, i.Estado);
+            if (i.Nucleos == 1) SetProcessDefaultCpuSets(h, null, 0);
+            if (i.Baixo == 1) { uint agora = GetPriorityClass(h); Prioridades(h, agora == AbaixoDoNormal ? i.Prioridade : agora, i.Disco, i.Memoria); }
         }
         CloseHandle(h);
+    }
+    static void Economia(IntPtr h, uint controle, uint estado) { var e = new ECONOMIA { Versao = 1, Controle = controle, Estado = estado }; SetProcessInformation(h, Economico, ref e, 12); }
+    static void Prioridades(IntPtr h, uint processador, uint disco, uint memoria) { SetPriorityClass(h, processador); SetProcessInformation(h, PrioridadeMemoria, ref memoria, 4); NtSetInformationProcess(h, PrioridadeDisco, ref disco, 4); }
+
+    // Onde os programas de fundo podem rodar durante o jogo: um terço dos núcleos, começando pelos mais fracos. O jogo pode usar todos.
+    // Só a prioridade não basta: dois programas no mesmo núcleo físico dividem a velocidade dele.
+    static readonly uint[] NucleosDoFundo = EscolherNucleos();
+    static uint[] EscolherNucleos()
+    {
+        var b = new byte[64 * 1024]; if (Pc.EhX3DDuplo || !GetSystemCpuSetInformation(b, b.Length, out int n, IntPtr.Zero, 0)) return new uint[0];
+        var l = new List<(uint Id, int Nucleo, int Classe, int Preferido)>();
+        for (int i = 0; i < n; i += BitConverter.ToInt32(b, i)) if (BitConverter.ToUInt16(b, i + 12) == 0) l.Add((BitConverter.ToUInt32(b, i + 8), b[i + 15], b[i + 18], b[i + 20]));
+        var nucleos = l.GroupBy(x => x.Nucleo).OrderBy(g => g.First().Classe).ThenBy(g => g.Max(x => x.Preferido)).ThenByDescending(g => g.Key).ToList(); if (nucleos.Count < 2) return new uint[0];
+        int fracos = nucleos.Count(g => g.First().Classe == nucleos[0].First().Classe);   // em processador com núcleos econômicos, todos eles
+        return nucleos.Take(fracos < nucleos.Count ? fracos : Math.Max(1, nucleos.Count / 3)).SelectMany(g => g.Select(x => x.Id)).ToArray();
     }
     static long Nasceu(IntPtr h) => GetProcessTimes(h, out long c, out _, out _, out _) ? c : 0;
 
@@ -238,7 +284,7 @@ static class Residente
         Pintar(1, "Turbo ligado", nome == "" ? "Força total até você desligar." : $"Força total em {nome}.");
     }
     static void Desligar() { _ignorado = _jogo; Seguir(0); Turbo.Desligar(); Pintar(1, "Turbo desligado", "Tudo voltou ao normal."); }
-    static void JogoFechou() { if (_manual) Seguir(0); else Desligar(); }
+    static void JogoFechou() { if (_manual) Seguir(0); else { Desligar(); _ignorado = 0; } }
 
     static void Olhar(IntPtr janela)
     {

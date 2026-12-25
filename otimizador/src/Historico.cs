@@ -212,7 +212,7 @@ static class Mudar
     {
         if (Servicos.Inicio(nome) is not { } antes || antes == inicio) return;
         Historico.Anotar("servico", ("nome", nome), ("antes", antes), ("atrasadoAntes", Servicos.Atrasado(nome)), ("depois", inicio));
-        Servicos.UsarInicio(nome, inicio, atrasado);
+        Servicos.UsarInicio(nome, inicio, inicio == 2 ? atrasado : null);
     }
     // Tenta todos e só reclama no fim, com o nome dos que o Windows não deixou mudar.
     public static void VariosServicos(IEnumerable<(string Nome, int Inicio)> lista)
