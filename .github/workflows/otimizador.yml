@@ -61,3 +61,25 @@ jobs:
         with:
           name: fotos-${{ matrix.so }}
           path: ${{ runner.temp }}\fotos
+
+  exe_antigo:   # temporário
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: 8be8b02991a9f9353def6d7d055335918bb02e52 }
+      - run: dotnet build otimizador -c Release && sha256sum otimizador/bin/Release/net48/Turbo-Boost.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: exe-antigo, path: otimizador/bin/Release/net48/Turbo-Boost.exe }
+
+  busca:   # temporário
+    needs: [exe, exe_antigo]
+    name: busca ${{ matrix.versao }} ${{ matrix.vez }}
+    strategy: { fail-fast: false, matrix: { versao: [exe, exe-antigo], vez: [1, 2, 3] } }
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    defaults: { run: { shell: powershell } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: '${{ matrix.versao }}', path: '${{ runner.temp }}\exe' }
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Medir-Busca.ps1
