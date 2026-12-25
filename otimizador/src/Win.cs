@@ -207,9 +207,12 @@ static class Servicos
     public static bool Atrasado(string nome) => Reg.Num(@"HKLM\SYSTEM\CurrentControlSet\Services\" + nome, "DelayedAutostart") > 0;
     public static void UsarInicio(string nome, int inicio, bool atrasado) => Com(nome, 2, s =>
     {
-        if (!ChangeServiceConfigW(s, uint.MaxValue, (uint)inicio, uint.MaxValue, null, null, IntPtr.Zero, null, null, null, null)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Serviço " + nome);
-        int a = atrasado ? 1 : 0;
-        if (inicio == 2 && !ChangeServiceConfig2W(s, 3, ref a)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Serviço " + nome);
+        void Conferir(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), "Serviço " + nome); }
+        // "Atrasado" só vale para quem liga junto com o PC: sai antes de mudar o início e entra depois.
+        bool estava = Atrasado(nome); int sim = 1, nao = 0;
+        if (estava && !atrasado) Conferir(ChangeServiceConfig2W(s, 3, ref nao));
+        Conferir(ChangeServiceConfigW(s, uint.MaxValue, (uint)inicio, uint.MaxValue, null, null, IntPtr.Zero, null, null, null, null));
+        if (!estava && atrasado && inicio == 2) Conferir(ChangeServiceConfig2W(s, 3, ref sim));
         return 0;
     });
 

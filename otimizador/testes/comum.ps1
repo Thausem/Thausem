@@ -26,7 +26,7 @@ function Processos-Turbo { @(Get-CimInstance Win32_Process -Filter "Name='Turbo-
 function Fotografia([string[]]$Valores) {
     $essential = 'BITS', 'TrustedInstaller'   # o Windows alterna estes dois sozinho entre 2 e 3
     $f = [ordered]@{}
-    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notin $essential) { $f["servico $($k.PSChildName)"] = "$s $($k.GetValue('DelayedAutostart'))" } }
+    foreach ($k in Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services) { $s = $k.GetValue('Start'); if ($null -ne $s -and $k.PSChildName -notmatch '_[0-9a-f]{4,}$' -and $k.PSChildName -notin $essential) { $f["servico $($k.PSChildName)"] = "$s $([int]$k.GetValue('DelayedAutostart'))" } }
     foreach ($t in Get-ScheduledTask) { $f["tarefa $($t.TaskPath)$($t.TaskName)"] = "$($t.State -ne 'Disabled')" }
     foreach ($v in $Valores) { $c, $n = $v -split '\|', 2; $f["reg $v"] = "$(Ler $c $n)" }
     foreach ($l in (& bcdedit.exe /enum '{current}') -match '^\w+\s') { $n, $v = $l -split '\s+', 2; $f["boot $n"] = $v }
@@ -34,7 +34,7 @@ function Fotografia([string[]]$Valores) {
     foreach ($p in Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue) { $f["rede $($p.Name) $($p.RegistryKeyword)"] = "$($p.RegistryValue)" }
     foreach ($u in Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue) { $f["usb $($u.InstanceName)"] = "$($u.Enable)" }
     $f['plano'] = Plano; $f['planos do app'] = "$(@((& powercfg.exe /list) -match $thausem).Count)"
-    $f['modo'] = "$(Ler 'HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' 'ActiveOverlayAcPowerScheme')"
+    $f['modo'] = "$(Ler 'HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' 'ActiveOverlayAcPowerScheme')" -replace '^[0-]+$', ''   # vazio e zero são o mesmo modo
     try { $p = Get-MpPreference -ErrorAction Stop; $f['defender'] = "$($p.ScanAvgCPULoadFactor) $($p.EnableLowCpuPriority) $(@($p.ExclusionPath | Sort-Object) -join ',')" } catch { $f['defender'] = 'n/d' }
     try { $f['compressao'] = "$((Get-MMAgent).MemoryCompression)" } catch { $f['compressao'] = 'n/d' }
     $f['hibernacao'] = Test-Path 'C:\hiberfil.sys'; $f['tcp'] = "$((Get-NetTCPSetting -SettingName Internet).AutoTuningLevelLocal)"

@@ -49,6 +49,10 @@ jobs:
           git fetch -q --depth 1 https://github.com/$env:GITHUB_REPOSITORY 86d03c5ca16e772689cb8f2019098c9d2f9b8b40
           git checkout -q FETCH_HEAD; cd $env:GITHUB_WORKSPACE
           powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Heranca.ps1 -Antigo $env:RUNNER_TEMP\antigo
+      - name: Experimento dos núcleos
+        if: matrix.teste == 'Motor' && matrix.so == 'windows-2025' && always()
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Experimento-Nucleos.ps1
       - name: Reparos demorados pelo terminal
         if: matrix.teste == 'Reparos'
         run: |
@@ -56,6 +60,14 @@ jobs:
           & $env:RUNNER_TEMP\exe\Turbo-Boost.exe -Automatico | Out-Host; $c = $LASTEXITCODE
           Get-Content C:\ProgramData\ThausemOtimizador\marcas.json -Encoding UTF8
           exit $c
+      - name: Fotos no log
+        if: always() && matrix.teste == 'Janela'
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\fotos" -Filter *.png) {
+            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream; $b.Save($m, 'Jpeg'); $t = [Convert]::ToBase64String($m.ToArray())
+            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Output "FOTO $($f.BaseName) $($t.Substring($i, [math]::Min(4000, $t.Length - $i)))" }
+          }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.teste == 'Janela'
         with:

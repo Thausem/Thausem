@@ -47,8 +47,10 @@ foreach ($e in 'planopro', 'mmcss', 'ultimoacesso', 'servinuteis', 'servico:Nahi
 foreach ($e in 'memint', 'virtual', 'servextremo', 'defenderjogos', 'timer', 'driverupdate', 'extras') { Confirmar "$e é só do Extremo ($($i[$e].estado): $($i[$e].atual))" ($i[$e].nivel -eq 'Extremo') }
 foreach ($e in 'spectre', 'mouse', 'mpo', 'lixeira') { Confirmar "$e nunca vem marcado" ($i[$e].nivel -eq 'Opcional') }
 Confirmar 'Discord só sai no Extremo' ($i[$discord].nivel -eq 'Extremo'); Confirmar 'anticheat não é tocado' ($i[$vanguard].estado -eq 'Ok')
-$loja = @(Get-AppxPackage | ForEach-Object Name); $apps = @($r.itens | Where-Object id -like 'app:*' | ForEach-Object { $_.id.Substring(4) })
-Confirmar "apps de fábrica batem com o Windows ($($apps.Count))" (-not @($apps | Where-Object { $n = $_; -not @($loja -match [regex]::Escape($n)).Count }).Count)
+$remove = '^MicrosoftWindows.Client.WebExperience$|BingNews|GetHelp|Getstarted|FeedbackHub|WindowsMaps|Microsoft.People$|MixedReality|3DViewer|SkypeApp|PowerAutomate|DevHome$|OfficeHub|549981C3F5F10|LinkedIn|^king.com|Facebook|TikTok|Disney|Todos|Solitaire|BingWeather|Microsoft.Copilot$|QuickAssist|Clipchamp|OutlookForWindows|^MSTeams$|YourPhone|Instagram|PrimeVideo'
+$loja = @(Get-AppxPackage | Where-Object Name -match $remove | ForEach-Object Name | Sort-Object -Unique); $apps = @($r.itens | Where-Object id -like 'app:*' | ForEach-Object { $_.id.Substring(4) })
+Write-Host "Apps de fábrica no Windows: $($loja -join ', ')"
+Confirmar "a lista do app bate com a do Windows ($($apps.Count) de $($loja.Count))" ($apps.Count -eq $loja.Count -and -not @($apps | Where-Object { $n = $_; -not @($loja -match [regex]::Escape($n)).Count }).Count)
 
 $soltos = 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl|Win32PrioritySeparation', 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem|NtfsDisableLastAccessUpdate', 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling|PowerThrottlingOff', 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences|DirectXUserGlobalSettings',
     'HKU\S-1-5-20\Software\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Settings|DownloadMode', 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management|PagingFiles', "HKCU\$aprov|Steam", "HKCU\$aprov|Discord", 'HKCU\Control Panel\Mouse|MouseSpeed'
@@ -57,12 +59,12 @@ $valores = @($r.itens | ForEach-Object valores) + $soltos | Where-Object { $_ } 
 # ---------- Otimização ----------
 $o = App "-Automatico -SemReparos -Json $json"; $r = [IO.File]::ReadAllText($json) | ConvertFrom-Json; $i = @{}; foreach ($x in $r.itens) { $i[$x.id] = $x }
 Write-Host "Otimização em $($o.Segundos) s: $($r.feitos) feitos, $($r.falhas) falhas, $($r.pulados) pulados, ponto de restauração $($r.ponto)"
-foreach ($x in $r.itens | Where-Object fase -ne 'Nada') { Confirmar "aplica $($x.id) ($($x.fase): $($x.nota))" ($x.fase -eq 'Feito' -or $x.fase -eq 'Pulado' -and $x.id -like 'hz:*') }
+foreach ($x in $r.itens | Where-Object fase -ne 'Nada') { Confirmar "aplica $($x.id) ($($x.fase): $($x.nota))" ($x.fase -eq 'Feito' -or ($x.fase -eq 'Pulado' -and $x.id -like 'hz:*')) }
 $faltou = @($r.itens | Where-Object { $_.estado -eq 'Pendente' -and $_.fase -eq 'Nada' -and $_.nivel -notin 'Opcional' -and $_.id -notin 'integridade', 'chkdsk', 'componentes' }); Confirmar "nada do Extremo ficou para trás ($($faltou.id -join ', '))" (-not $faltou.Count)
 Confirmar 'código de saída certo' ($o.Codigo -eq [int]($r.falhas -gt 0)); Confirmar 'plano próprio ativo' ((Plano) -eq $thausem)
 $texto = (& powercfg.exe /qh $thausem) -join "`n"
 foreach ($g in 'bc5038f7-23e0-4960-96da-33abaf5935ec=100', '893dee8e-2bef-41e0-89c6-b55d0929964c=100', '0cc5b647-c1df-4637-891a-dec35c318583=100', '36687f9e-e3a5-4dbf-b1dc-15eb381c6863=0', 'be337238-0d82-4146-a960-4f3749d470c7=2', 'ee12f906-d277-404b-b6da-e5fa1a576df5=0', '48e6b7a6-50f5-4782-a5d4-53bb8f07e226=0', 'fc95af4d-40e7-4b6d-835a-56d131dbc80e=0', '0b2d69d7-a2a1-449c-9680-f91c70521c60=0') {
-    $id, $quer = $g -split '='; $m = [regex]::Match($texto, "(?s)$id.*?:\s*0x([0-9a-f]{8})\s*\n[^\n]*:\s*0x[0-9a-f]{8}")
+    $id, $quer = $g -split '='; $m = [regex]::Match($texto, "(?s)$id.*?Current AC Power Setting Index:\s*0x([0-9a-f]{8})")
     if ($m.Success) { $veio = [Convert]::ToUInt32($m.Groups[1].Value, 16); Confirmar "plano: $id = $quer (veio $veio)" ($veio -eq $quer) } else { Write-Host "  plano: $id não existe aqui" }
 }
 Confirmar 'Vanguard continua ligado' ($i[$vanguard].estado -eq 'Ok')

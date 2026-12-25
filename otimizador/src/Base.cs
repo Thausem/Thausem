@@ -229,15 +229,15 @@ static class Externo
     {
         var i = new ProcessStartInfo(Path.Combine(Sistema, exe), args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = texto };
         using var p = Process.Start(i);
-        var erro = p.StandardError.ReadToEndAsync(); var saida = new StringBuilder(); int numero = 0, ultimo = -1;
+        var erro = p.StandardError.ReadToEndAsync(); var saida = new StringBuilder(); int numero = 0, ultimo = -1; bool fracao = false;
         for (int c; (c = p.StandardOutput.Read()) >= 0;)
         {
             saida.Append((char)c);
             // Lê o andamento que o programa escreve: "Verificação 37% concluída", "[== 12.5% ==]".
-            if (c is >= '0' and <= '9') numero = numero * 10 % 1000 + c - '0';
-            else if (c == '%' && numero <= 100 && numero != ultimo) progresso?.Invoke(ultimo = numero);
-            else if (c is '.' or ',') { while ((c = p.StandardOutput.Peek()) is >= '0' and <= '9') saida.Append((char)p.StandardOutput.Read()); }
-            else numero = 0;
+            if (c is >= '0' and <= '9') { if (!fracao) numero = numero * 10 % 1000 + c - '0'; continue; }
+            if (c is '.' or ',') { fracao = true; continue; }
+            if (c == '%' && numero <= 100 && numero != ultimo) progresso?.Invoke(ultimo = numero);
+            numero = 0; fracao = false;
         }
         p.WaitForExit();
         return (p.ExitCode, saida + erro.Result);

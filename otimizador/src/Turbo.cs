@@ -355,7 +355,8 @@ static class ControleTurbo
     {
         if (Rodando) return;
         File.Delete(Erro);
-        using var p = Process.Start(new ProcessStartInfo(Exe, Argumento) { UseShellExecute = false, WorkingDirectory = Instalado });
+        // Pelo shell, ele não herda a saída deste processo: senão, um script que chamasse o app ficaria preso até o Turbo fechar.
+        using var p = Process.Start(new ProcessStartInfo(Exe, Argumento) { UseShellExecute = true, WorkingDirectory = Instalado });
         if (!Esperar(() => Rodando || p.HasExited, 25) || !Rodando) throw new Falha("O Turbo não abriu. " + (File.Exists(Erro) ? File.ReadAllText(Erro) : ""));
     }
     public static void Pedir(bool ligar)
