@@ -49,12 +49,12 @@
             <TextBlock Text="{Binding Detalhe}" TextWrapping="Wrap" Margin="0,2,0,0"/>
             <TextBlock Text="{Binding Dica}" TextWrapping="Wrap" Foreground="#F2C46D" Margin="0,2,0,0">
               <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
-                <DataTrigger Binding="{Binding TemDica}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Dica}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
               </Style.Triggers></Style></TextBlock.Style>
             </TextBlock>
             <TextBlock Text="{Binding Porque}" TextWrapping="Wrap" Foreground="#A3ABBD" FontSize="13" Margin="0,2,0,0">
               <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
-                <DataTrigger Binding="{Binding TemPorque}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Porque}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
               </Style.Triggers></Style></TextBlock.Style>
             </TextBlock>
           </StackPanel>
@@ -62,13 +62,13 @@
             <TextBlock Text="{Binding Situacao}" Foreground="{Binding Cor}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
             <TextBlock Text="{Binding TextoFps}" Foreground="#FF8A3D" FontSize="13" HorizontalAlignment="Right">
               <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
-                <DataTrigger Binding="{Binding TemFps}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding TextoFps}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
               </Style.Triggers></Style></TextBlock.Style>
             </TextBlock>
             <TextBlock Text="{Binding Categoria}" Foreground="#A3ABBD" FontSize="12" HorizontalAlignment="Right"/>
             <Button Content="Abrir" Tag="{Binding Link}" Padding="12,4" Margin="0,6,0,0" HorizontalAlignment="Right">
               <Button.Style><Style TargetType="Button" BasedOn="{StaticResource Botao}"><Style.Triggers>
-                <DataTrigger Binding="{Binding TemLink}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                <DataTrigger Binding="{Binding Link}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
               </Style.Triggers></Style></Button.Style>
             </Button>
           </StackPanel>

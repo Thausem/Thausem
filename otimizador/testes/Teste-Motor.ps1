@@ -1,135 +1,90 @@
-﻿# Roda SÓ em máquina descartável (CI): estraga o Windows de propósito, otimiza, confere, desfaz e confere de novo.
-$ErrorActionPreference = 'Stop'
-if (-not $env:CI) { throw 'Este teste muda o Windows de propósito. Use apenas no CI.' }
-. "$PSScriptRoot\..\app\carregar.ps1"
-$script:Avisar = { param($t) Write-Host "    $t" }
-$falhas = 0
-function Confirmar([string]$Nome, $Ok) { if ($Ok) { Write-Host "ok    $Nome" } else { Write-Host "FALHA $Nome"; $script:falhas++ } }
-function Ver([string]$Id) { $script:Resultados | Where-Object Id -eq $Id }
-$script:Sid = Get-UsuarioDaTela
-$run = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
-function Bruto([string]$C, [string]$N, $V, [string]$T = 'DWord') { $k = Open-Chave $C $true; $k.SetValue($N, $V, $T); $k.Dispose() }
+﻿# Estraga o Windows de propósito, otimiza pelo terminal, confere, desfaz e confere de novo.
+. "$PSScriptRoot\comum.ps1"
+$aprov = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
 
 # ---------- Estragos ----------
-Bruto $run 'Steam' '"C:\Steam\steam.exe" -silent' 'String'
-Bruto $run 'Discord' '"C:\Discord\Update.exe"' 'String'
-Bruto 'HKLM\Software\Microsoft\Windows\CurrentVersion\Run' 'Riot Vanguard' '"C:\Program Files\Riot Vanguard\vgtray.exe"' 'String'
-Bruto 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 0
-Bruto 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings' 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;' 'String'
-Bruto 'HKU\S-1-5-20\Software\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Settings' 'DownloadMode' 3
-Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 'PagingFiles' ([string[]]@()) 'MultiString'
-Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'DisableDeleteNotification' 1
-& sc.exe config SysMain start= disabled | Out-Null
-& sc.exe config UsoSvc start= disabled | Out-Null
+Escrever 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' 'Steam' '"C:\Steam\steam.exe" -silent' 'String'
+Escrever 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' 'Discord' '"C:\Discord\Update.exe"' 'String'
+Escrever 'HKLM\Software\Microsoft\Windows\CurrentVersion\Run' 'Riot Vanguard' '"C:\Program Files\Riot Vanguard\vgtray.exe"' 'String'
+Escrever 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 0
+Escrever 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings' 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;' 'String'
+Escrever 'HKU\S-1-5-20\Software\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Settings' 'DownloadMode' 3
+Escrever 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 'PagingFiles' ([string[]]@()) 'MultiString'
+Escrever 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'DisableDeleteNotification' 1
+Escrever 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 40
+Escrever 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'NtfsDisableLastAccessUpdate' ([int]::MinValue + 2)
+Escrever 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling' 'PowerThrottlingOff' 1
+foreach ($s in 'SysMain', 'UsoSvc', 'DPS') { & sc.exe config $s start= disabled | Out-Null }
 & sc.exe create NahimicService binPath= '"C:\Nahimic\NahimicSvc.exe"' start= auto | Out-Null
-Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 40
-Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'NtfsDisableLastAccessUpdate' ([int]::MinValue + 2)
 & powercfg.exe /setactive a1841308-3541-4fab-bc81-f71556f20b4a
-& bcdedit.exe /set '{current}' numproc 2 | Out-Null
-& bcdedit.exe /set '{current}' useplatformclock yes | Out-Null
+& bcdedit.exe /set '{current}' numproc 2 | Out-Null; & bcdedit.exe /set '{current}' useplatformclock yes | Out-Null
 Disable-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag | Out-Null
 Set-NetTCPSetting -SettingName Internet -AutoTuningLevelLocal Disabled
 # Temporários: velho some, novo fica, e atalho de pasta nunca é seguido.
-$temp = "$env:SystemRoot\Temp"; $canario = 'C:\canario'
-New-Item -ItemType Directory "$temp\velha", $canario -Force | Out-Null
+$temp = "$env:SystemRoot\Temp"; $canario = 'C:\canario'; New-Item -ItemType Directory "$temp\velha", $canario -Force | Out-Null
 foreach ($f in "$temp\velha\grande.bin", "$canario\importante.bin") { $s = [IO.File]::Create($f); $s.SetLength(80MB); $s.Dispose() }
-[IO.File]::WriteAllText("$temp\novo-otm.txt", 'fica')
-& cmd.exe /c mklink /J "$temp\atalho" $canario | Out-Null
-$velho = (Get-Date).AddDays(-40)
-foreach ($f in "$temp\velha\grande.bin", "$canario\importante.bin", "$temp\velha", $canario) { $i = Get-Item $f; $i.CreationTime = $velho; $i.LastWriteTime = $velho }
-
+[IO.File]::WriteAllText("$temp\novo-otm.txt", 'fica'); & cmd.exe /c mklink /J "$temp\atalho" $canario | Out-Null
+foreach ($f in "$temp\velha\grande.bin", "$canario\importante.bin", "$temp\velha", $canario) { $i = Get-Item $f; $i.CreationTime = $i.LastWriteTime = (Get-Date).AddDays(-40) }
 # Steam de mentira, para a pasta de jogos sair do antivírus.
-New-Item -ItemType Directory 'C:\SteamTeste\steamapps\common\Jogo' -Force | Out-Null
-Bruto 'HKLM\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath' 'C:\SteamTeste' 'String'
+New-Item -ItemType Directory 'C:\SteamTeste\steamapps\common\Jogo' -Force | Out-Null; Escrever 'HKLM\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath' 'C:\SteamTeste' 'String'
 $nosJogos = 'C:\SteamTeste\steamapps\common\Jogo\video.cfg'; [IO.File]::WriteAllText($nosJogos, 'nao mexa')
 
-function Fotografia {
-    [ordered]@{
-        plano = [Otimizador.Energia]::PlanoAtivo(); modo = $(try { [Otimizador.Energia]::Modo() } catch { 'n/d' })
-        servicos = ($script:ServicosEssenciais | ForEach-Object { "$($_[0])=$(Get-InicioServico $_[0])" }) -join ','
-        boot = ((& bcdedit.exe /enum '{current}') -match '^(numproc|useplatformclock)') -replace '\s+', ' ' -join ','
-        tarefa = "$((Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag).State)"
-        usb = @(Get-UsbComEconomia).Count
-        recursos = (@(Get-RecursosVirtuais) | ForEach-Object FeatureName) -join ','
-        exclusoes = $(try { @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Sort-Object) -join ',' } catch { 'n/d' })
-        servicos2 = (@($script:ServicosDispensaveis | ForEach-Object { $_[0] }) + @($script:ServicosExtremo | ForEach-Object { $_[0] }) + 'NahimicService', 'Spooler', 'WSearch' | ForEach-Object { "$_=$(Get-InicioServico $_)" }) -join ','
-        tarefas = (@($script:TarefasDispensaveis | ForEach-Object { Get-ScheduledTask -TaskPath $_[0] -TaskName $_[1] -ErrorAction SilentlyContinue }) | ForEach-Object { "$($_.TaskName)=$($_.State -ne 'Disabled')" }) -join ','
-        planos = @((& powercfg.exe /list) -match 'Thausem').Count
-        rede = (@(Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -in ($script:EconomiaPlaca + $script:LatenciaRede)) | ForEach-Object { "$($_.Name)/$($_.RegistryKeyword)=$($_.RegistryValue)" }) -join ','
-        defender = $(try { $p = Get-MpPreference -ErrorAction Stop; "$($p.ScanAvgCPULoadFactor)/$($p.EnableLowCpuPriority)" } catch { 'n/d' })
-        compressao = $(try { "$((Get-MMAgent).MemoryCompression)" } catch { 'n/d' })
-        hibernacao = Test-Path 'C:\hiberfil.sys'
-        soltos = ('HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl|Win32PrioritySeparation', 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem|NtfsDisableLastAccessUpdate' | ForEach-Object { $c, $n = $_ -split '\|'; "$n=$(Get-Reg $c $n)" }) -join ','
-        tcp = "$((Get-NetTCPSetting -SettingName Internet).AutoTuningLevelLocal)"
-        reg = ($script:Catalogo | Where-Object { $_.Dados -is [hashtable] -and $_.Dados.Valores } | ForEach-Object { $_.Dados.Valores } | ForEach-Object { "$($_[0])\$($_[1])=$(Get-Reg $_[0] $_[1])" }) -join "`n"
-        dx = Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings'
-        do = Get-Reg 'HKU\S-1-5-20\Software\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Settings' 'DownloadMode'
-        pag = @(Get-Reg 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 'PagingFiles') -join ','
-        inicio = (@(Get-Inicializacao) | ForEach-Object { "$($_.Nome)=$(@(Get-Reg $_.Chave $_.Valor) -join '-')" }) -join ','
-    } | ConvertTo-Json
-}
-
 # ---------- Análise ----------
-Write-Host '::group::Analise'
-$t = Measure-Command { Invoke-Analise }
-Write-Host '::endgroup::'
-Write-Host "Análise em $([math]::Round($t.TotalSeconds)) s. $($script:PC.Windows). $(Get-ResumoPC)"
-$script:Resultados | ForEach-Object { Write-Host ("  [{0}/{1}] {2}: {3} {4}" -f $_.Estado, $_.Nivel, $_.Id, $_.Atual, $_.Dica) }
-Confirmar 'nenhuma verificação deu erro' (-not @($script:Resultados | Where-Object Estado -eq 'erro').Count)
-Confirmar 'ids únicos' (@($script:Resultados | Group-Object Id | Where-Object Count -gt 1).Count -eq 0)
-$steam = "inicio:HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Steam"
-$esperados = 'plano', 'modo', 'boot', 'servicos', 'pagefile', 'trim', 'defrag', 'gamemode', 'janela', 'entrega', 'tcp', 'tempwin', 'appsprop', $steam
-if ($script:PC.BitLocker -ne $false) { Write-Host "BitLocker: '$($script:PC.BitLocker)'"; Confirmar 'com BitLocker, inicialização vira aviso' ((Ver 'boot').Estado -eq 'aviso'); $esperados = $esperados | Where-Object { $_ -ne 'boot' } }
-foreach ($e in $esperados) { Confirmar "detecta $e" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'auto') }
-Confirmar 'medições completas' (@('processos', 'servicos', 'ramUsadaGB', 'cpu', 'interferencia', 'disco' | Where-Object { $null -eq $script:Medidas[$_] }).Count -eq 0)
-$script:Comparacao | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
-foreach ($e in 'planopro', 'throttling', 'mmcss', 'ultimoacesso', 'servinuteis', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'pro') }
-Confirmar 'conserta tweak antigo do processador' ((Ver 'quantum').Estado -eq 'pendente')
-Confirmar 'modo seguro não inclui profissional' ('planopro' -notin (Get-IdsAutomaticos 'seguro'))
-Confirmar 'modo profissional não inclui máximo' ('svchost' -notin (Get-IdsAutomaticos 'profissional'))
-Confirmar 'só o Extremo tira proteções' (-not @(Get-IdsAutomaticos 'maximo' | Where-Object { $_ -in 'memint', 'virtual', 'defenderjogos', 'servextremo' }).Count)
-Confirmar 'detecta serviços do Extremo' ((Ver 'servextremo').Estado -eq 'pendente' -and (Ver 'servextremo').Nivel -eq 'extremo')
-foreach ($e in 'timer', 'fth', 'driverupdate', 'gamebar', 'nomescurtos', 'desligarrapido', 'distracoes') { Confirmar "tweak $e tem resposta ($((Ver $e).Estado): $((Ver $e).Atual))" ((Ver $e).Estado -in 'pendente', 'ok', 'na') }
-Confirmar 'Spectre nunca vem marcado' ('spectre' -notin (Get-IdsAutomaticos 'extremo'))
-Confirmar 'Discord só sai no Extremo' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'extremo')
-Confirmar 'anticheat não é tocado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')
-$antes = Fotografia
+$json = "$env:RUNNER_TEMP\r.json"; $a = App "-Analisar -Json $json"; Confirmar "análise termina bem ($($a.Codigo))" ($a.Codigo -eq 0)
+if ($a.Codigo) { Write-Host $a.Texto; exit 1 }
+$r = [IO.File]::ReadAllText($json) | ConvertFrom-Json; $i = @{}; foreach ($x in $r.itens) { $i[$x.id] = $x }
+Write-Host "Análise em $($r.segundosAnalise) s ($($a.Segundos) s com a abertura). $($r.windows). $($r.pc)"
+foreach ($x in $r.itens) { Write-Host ("  [{0}/{1}] {2} ({3} ms): {4} {5}" -f $x.estado, $x.nivel, $x.id, $x.ms, $x.atual, $x.dica) }
+Write-Host "Medidas: $($r.medidas | ConvertTo-Json -Compress)"
+Confirmar 'nenhuma verificação deu erro' (-not @($r.itens | Where-Object estado -eq 'Erro').Count)
+Confirmar 'ids únicos' ($i.Count -eq @($r.itens).Count)
+Confirmar 'medições completas' (-not @('processos', 'servicos', 'ramUsadaGB', 'cpu', 'interferencia', 'disco' | Where-Object { $null -eq $r.medidas.$_ }).Count)
+$steam = "inicio:HKCU\$aprov|Steam"; $discord = "inicio:HKCU\$aprov|Discord"; $vanguard = "inicio:HKLM\$aprov|Riot Vanguard"
+$auto = 'plano', 'modo', 'boot', 'servicos', 'pagefile', 'trim', 'defrag', 'gamemode', 'janela', 'entrega', 'tcp', 'tempwin', 'appsprop', 'quantum', 'throttling', $steam
+if ($i.boot.estado -eq 'Aviso') { Write-Host 'BitLocker não confirmado como desligado: a inicialização vira aviso'; $auto = $auto -ne 'boot' }
+foreach ($e in $auto) { Confirmar "detecta $e" ($i[$e].estado -eq 'Pendente' -and $i[$e].nivel -eq 'Auto') }
+foreach ($e in 'planopro', 'mmcss', 'ultimoacesso', 'servinuteis', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ($i[$e].estado -eq 'Pendente' -and $i[$e].nivel -eq 'Pro') }
+foreach ($e in 'memint', 'virtual', 'servextremo', 'defenderjogos', 'timer', 'driverupdate', 'extras') { Confirmar "$e é só do Extremo ($($i[$e].estado): $($i[$e].atual))" ($i[$e].nivel -eq 'Extremo') }
+foreach ($e in 'spectre', 'mouse', 'mpo', 'lixeira') { Confirmar "$e nunca vem marcado" ($i[$e].nivel -eq 'Opcional') }
+Confirmar 'Discord só sai no Extremo' ($i[$discord].nivel -eq 'Extremo'); Confirmar 'anticheat não é tocado' ($i[$vanguard].estado -eq 'Ok')
+$loja = @(Get-AppxPackage | ForEach-Object Name); $apps = @($r.itens | Where-Object id -like 'app:*' | ForEach-Object { $_.id.Substring(4) })
+Confirmar "apps de fábrica batem com o Windows ($($apps.Count))" (-not @($apps | Where-Object { $n = $_; -not @($loja -match [regex]::Escape($n)).Count }).Count)
+
+$soltos = 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl|Win32PrioritySeparation', 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem|NtfsDisableLastAccessUpdate', 'HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling|PowerThrottlingOff', 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences|DirectXUserGlobalSettings',
+    'HKU\S-1-5-20\Software\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Settings|DownloadMode', 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management|PagingFiles', "HKCU\$aprov|Steam", "HKCU\$aprov|Discord", 'HKCU\Control Panel\Mouse|MouseSpeed'
+$valores = @($r.itens | ForEach-Object valores) + $soltos | Where-Object { $_ } | Select-Object -Unique; $antes = Fotografia $valores; Write-Host "Fotografia: $($antes.Count) configurações"
 
 # ---------- Otimização ----------
-Write-Host '::group::Otimizacao'
-$ids = Get-IdsAutomaticos 'extremo' -SemDemorados
-$resumo = Invoke-Otimizacao $ids
-Write-Host '::endgroup::'
-Write-Host ($resumo | Out-String)
-foreach ($i in $ids) { $r = Ver $i; Confirmar "aplica $i ($($r.Fase): $($r.Nota))" ($r.Fase -in 'feito', 'pulado' -and ($r.Fase -eq 'feito' -or $i -like 'hz:*')) }
-Write-Host (& powercfg.exe /list | Out-String)
-Write-Host 'Antes e depois, sem reiniciar:'; $script:Medidas = Get-Medidas; Get-ComparacaoMedidas | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
-foreach ($a in $script:AjustesPlano) { try { $v = [Otimizador.Energia]::ValorNaTomada($script:PlanoThausem, $a[0], $a[1]); if ($v -ne $a[2]) { Confirmar "plano: $($a[1]) = $($a[2]) (veio $v)" $false } } catch { Write-Host "  plano: $($a[1]) não existe aqui" } }
-Confirmar 'Vanguard continua ligado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')
-Confirmar 'rede, som e vídeo intactos' (-not @('Dhcp', 'Dnscache', 'NlaSvc', 'nsi', 'Audiosrv', 'AudioEndpointBuilder', 'BFE', 'mpssvc', 'WinDefend', 'RpcSs', 'ProfSvc', 'wuauserv' | Where-Object { (Get-InicioServico $_) -eq 4 }).Count)
-Confirmar 'preserva a outra opção do DirectX' ((Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -eq 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;')
+$o = App "-Automatico -SemReparos -Json $json"; $r = [IO.File]::ReadAllText($json) | ConvertFrom-Json; $i = @{}; foreach ($x in $r.itens) { $i[$x.id] = $x }
+Write-Host "Otimização em $($o.Segundos) s: $($r.feitos) feitos, $($r.falhas) falhas, $($r.pulados) pulados, ponto de restauração $($r.ponto)"
+foreach ($x in $r.itens | Where-Object fase -ne 'Nada') { Confirmar "aplica $($x.id) ($($x.fase): $($x.nota))" ($x.fase -eq 'Feito' -or $x.fase -eq 'Pulado' -and $x.id -like 'hz:*') }
+$faltou = @($r.itens | Where-Object { $_.estado -eq 'Pendente' -and $_.fase -eq 'Nada' -and $_.nivel -notin 'Opcional' -and $_.id -notin 'integridade', 'chkdsk', 'componentes' }); Confirmar "nada do Extremo ficou para trás ($($faltou.id -join ', '))" (-not $faltou.Count)
+Confirmar 'código de saída certo' ($o.Codigo -eq [int]($r.falhas -gt 0)); Confirmar 'plano próprio ativo' ((Plano) -eq $thausem)
+$texto = (& powercfg.exe /qh $thausem) -join "`n"
+foreach ($g in 'bc5038f7-23e0-4960-96da-33abaf5935ec=100', '893dee8e-2bef-41e0-89c6-b55d0929964c=100', '0cc5b647-c1df-4637-891a-dec35c318583=100', '36687f9e-e3a5-4dbf-b1dc-15eb381c6863=0', 'be337238-0d82-4146-a960-4f3749d470c7=2', 'ee12f906-d277-404b-b6da-e5fa1a576df5=0', '48e6b7a6-50f5-4782-a5d4-53bb8f07e226=0', 'fc95af4d-40e7-4b6d-835a-56d131dbc80e=0', '0b2d69d7-a2a1-449c-9680-f91c70521c60=0') {
+    $id, $quer = $g -split '='; $m = [regex]::Match($texto, "(?s)$id.*?:\s*0x([0-9a-f]{8})\s*\n[^\n]*:\s*0x[0-9a-f]{8}")
+    if ($m.Success) { $veio = [Convert]::ToUInt32($m.Groups[1].Value, 16); Confirmar "plano: $id = $quer (veio $veio)" ($veio -eq $quer) } else { Write-Host "  plano: $id não existe aqui" }
+}
+Confirmar 'Vanguard continua ligado' ($i[$vanguard].estado -eq 'Ok')
+Confirmar 'rede, som, segurança e atualização intactos' (-not @('Dhcp', 'Dnscache', 'NlaSvc', 'nsi', 'Audiosrv', 'AudioEndpointBuilder', 'BFE', 'mpssvc', 'WinDefend', 'RpcSs', 'ProfSvc', 'wuauserv', 'DPS', 'SysMain' | Where-Object { (Ler "HKLM\SYSTEM\CurrentControlSet\Services\$_" 'Start') -eq 4 }).Count)
+Confirmar 'preserva a outra opção do DirectX' ((Ler 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -eq 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;')
 Confirmar 'nada muda dentro dos jogos' ([IO.File]::ReadAllText($nosJogos) -eq 'nao mexa')
-Confirmar 'temporário velho sumiu' (-not (Test-Path "$temp\velha\grande.bin"))
-Confirmar 'temporário novo ficou' (Test-Path "$temp\novo-otm.txt")
-Confirmar 'não seguiu o atalho de pasta' (Test-Path "$canario\importante.bin")
-Confirmar 'relatório escrito' ((Get-Item "$($script:PastaDados)\relatorios\ultimo.html").Length -gt 3000)
-Confirmar 'histórico protegido' (-not @((Get-Acl "$($script:PastaDados)\historico").Access | Where-Object { "$($_.IdentityReference)" -match 'Users|Usu' -and "$($_.FileSystemRights)" -match 'Write|Modify|Full' }).Count)
+Confirmar 'temporário velho sumiu' (-not (Test-Path "$temp\velha\grande.bin")); Confirmar 'temporário novo ficou' (Test-Path "$temp\novo-otm.txt"); Confirmar 'não seguiu o atalho de pasta' (Test-Path "$canario\importante.bin")
+Confirmar 'apps removidos sumiram' (-not @($r.itens | Where-Object { $_.id -like 'app:*' -and $_.fase -eq 'Feito' } | Where-Object { @(Get-AppxPackage | ForEach-Object Name) -match [regex]::Escape($_.id.Substring(4)) }).Count)
+Confirmar 'relatório escrito' ((Get-Item "$dados\relatorios\ultimo.html").Length -gt 3000)
+Confirmar 'histórico protegido' (-not @((Get-Acl "$dados\historico").Access | Where-Object { "$($_.IdentityReference)" -match 'Users|Usu' -and "$($_.FileSystemRights)" -match 'Write|Modify|Full' }).Count)
+
+# ---------- De novo: não deve sobrar nada para fazer ----------
+[void](App "-Automatico -SemReparos -Json $json"); $r2 = [IO.File]::ReadAllText($json) | ConvertFrom-Json
+Confirmar "repetir não acha mais o que mudar ($(@($r2.itens | Where-Object fase -ne 'Nada' | ForEach-Object id) -join ', '))" (-not @($r2.itens | Where-Object { $_.fase -ne 'Nada' -and $_.id -notlike 'hz:*' }).Count)
+Write-Host "Medidas sem reiniciar: $($r2.medidas | ConvertTo-Json -Compress)"
 
 # ---------- Desfazer ----------
-Bruto 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 7   # o "usuário" mudou depois
-$s = @(Get-Sessoes -ParaDesfazer); Confirmar 'uma sessão para desfazer' ($s.Count -eq 1)
-$u = Undo-Sessao $s[0]
-Write-Host "Desfeitos: $($u.Desfeitos). Mantidos: $($u.Mantidos -join ' | '). Falhas: $($u.Falhas -join ' | ')"
-Confirmar 'desfazer sem falhas' ($u.Falhas.Count -eq 0)
-Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and (Get-Reg 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled') -eq 7)
-Confirmar 'nada mais para desfazer' (@(Get-Sessoes -ParaDesfazer).Count -eq 0)
-$depois = Fotografia
-# O BITS alterna sozinho entre 2 e 3 conforme há downloads pendentes; o app só mexe nele se estiver em 4.
-# O Windows põe o TrustedInstaller em automático enquanto um componente espera o reinício.
-$fora = 'AutoGameModeEnabled=\d*|BITS=[23]|TrustedInstaller=[23]'
-$x = $antes -replace $fora, ''; $y = $depois -replace $fora, ''
-Confirmar 'tudo voltou exatamente ao que era' ($x -ceq $y)
-if ($x -cne $y) { Write-Host $x; Write-Host '-----'; Write-Host $y }
+Escrever 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled' 7   # a "pessoa" mudou depois
+$u = App '-Desfazer'; Write-Host $u.Texto.Trim(); Write-Host "Desfeito em $($u.Segundos) s"
+Confirmar 'desfazer sem falhas' ($u.Codigo -eq 0 -and $u.Texto -notmatch 'Falhou:')
+Confirmar 'mantém o que a pessoa mudou depois' (@([regex]::Matches($u.Texto, 'Mantido:')).Count -eq 1 -and (Ler 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled') -eq 7)
+Confirmar 'nada mais para desfazer' ((App '-Desfazer').Texto -match 'nada para desfazer')
+$d = @(Diferencas $antes (Fotografia $valores) | Where-Object { $_ -notmatch 'AutoGameModeEnabled' }); Confirmar 'tudo voltou exatamente ao que era' (-not $d.Count); $d | ForEach-Object { Write-Host "    $_" }
 
-Write-Host "`nFalhas: $falhas"
-exit [int]($falhas -gt 0)
+Write-Host "`nFalhas: $falhas"; exit [int]($falhas -gt 0)

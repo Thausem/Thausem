@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Um .exe só, para o .NET Framework 4.8 que já vem em todo Windows 11. Compilar: dotnet build -c Release -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Turbo-Boost</AssemblyName>
+    <RootNamespace>Thausem</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationManifest>src/app.manifest</ApplicationManifest>
+    <ApplicationIcon>src/icone.ico</ApplicationIcon>
+    <Version>3.0.0</Version>
+    <Product>Thausem Turbo Boost</Product>
+    <AssemblyTitle>Thausem Turbo Boost</AssemblyTitle>
+    <Company>Thausem</Company>
+    <Description>Otimiza o Windows 11 para jogos</Description>
+    <NeutralLanguage>pt-BR</NeutralLanguage>
+    <!-- O mesmo código gera sempre o mesmo arquivo, byte a byte. -->
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/</PathMap>
+    <DebugType>none</DebugType>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="**/*.cs" /><Compile Include="src/*.cs" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="5.0.0" PrivateAssets="all" />
+    <Reference Include="PresentationCore;PresentationFramework;WindowsBase;System.Xaml;System.Management" />
+    <EmbeddedResource Include="src/janela.xaml;src/quente.ico;src/frio.ico" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

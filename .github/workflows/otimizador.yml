@@ -10,15 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  exe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: dotnet build otimizador -c Release && sha256sum otimizador/bin/Release/net48/Turbo-Boost.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: exe, path: otimizador/bin/Release/net48/Turbo-Boost.exe }
+
   windows:
+    needs: exe
     name: ${{ matrix.teste }} (${{ matrix.so }})
     strategy:
       fail-fast: false
       matrix:
         so: [windows-11-arm, windows-2025]   # Windows 11 de verdade (ARM) e a mesma base em x64
-        teste: [motor, janela, turbo, reparos]
+        teste: [Motor, Janela, Turbo, Heranca, Reparos]
         exclude:
-          - { so: windows-2025, teste: reparos }
+          - { so: windows-2025, teste: Reparos }
     runs-on: ${{ matrix.so }}
     timeout-minutes: 60
     defaults:
@@ -26,24 +35,29 @@ jobs:
         shell: powershell   # o 5.1, que vem em todo Windows 11
     steps:
       - uses: actions/checkout@v5
-      - name: Motor (estraga, otimiza, confere, desfaz)
-        if: matrix.teste == 'motor'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Motor.ps1
-      - name: Janela (abre pelo .bat e clica)
-        if: matrix.teste == 'janela'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Janela.ps1
-      - name: Turbo (jogo falso contra navegador pesado)
-        if: matrix.teste == 'turbo'
-        timeout-minutes: 10
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Turbo.ps1
-      - name: Reparos demorados pelo terminal
-        if: matrix.teste == 'reparos'
+      - uses: actions/download-artifact@v4
+        with: { name: exe, path: '${{ runner.temp }}\exe' }
+      - name: Teste
+        if: matrix.teste != 'Reparos' && matrix.teste != 'Heranca'
+        timeout-minutes: 20
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-${{ matrix.teste }}.ps1
+      - name: Desfaz o que a versão antiga, em PowerShell, fez
+        if: matrix.teste == 'Heranca'
+        timeout-minutes: 20
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\app\Otimizador.ps1 -Automatico
-          Get-Content C:\ProgramData\ThausemOtimizador\marcas.json
-          exit $LASTEXITCODE
+          git init -q $env:RUNNER_TEMP\antigo; cd $env:RUNNER_TEMP\antigo
+          git fetch -q --depth 1 https://github.com/$env:GITHUB_REPOSITORY 86d03c5ca16e772689cb8f2019098c9d2f9b8b40
+          git checkout -q FETCH_HEAD; cd $env:GITHUB_WORKSPACE
+          powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Heranca.ps1 -Antigo $env:RUNNER_TEMP\antigo
+      - name: Reparos demorados pelo terminal
+        if: matrix.teste == 'Reparos'
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          & $env:RUNNER_TEMP\exe\Turbo-Boost.exe -Automatico | Out-Host; $c = $LASTEXITCODE
+          Get-Content C:\ProgramData\ThausemOtimizador\marcas.json -Encoding UTF8
+          exit $c
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.teste == 'janela'
+        if: always() && matrix.teste == 'Janela'
         with:
           name: fotos-${{ matrix.so }}
           path: ${{ runner.temp }}\fotos
