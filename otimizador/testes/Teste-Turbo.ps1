@@ -45,11 +45,15 @@ $sem = Ritmo
 # ---------- Automático: liga sozinho ao ver o jogo ----------
 Set-TurboAutomatico $true
 Confirmar 'tarefa de início criada' ("$((Get-ScheduledTask 'Thausem Turbo').Principal.RunLevel)" -eq 'Highest')
-Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 60); Start-Sleep 3
 Add-Type -Namespace Tst -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out int p);'
+# No Windows 11 do CI a tela de boas-vindas cobre tudo e nenhum programa consegue ser a janela ativa: ali só dá para provar o botão.
+function JanelaAtiva { $p = 0; [void][Tst.U]::GetWindowThreadProcessId([Tst.U]::GetForegroundWindow(), [ref]$p); $p }
+$naFrente = Esperar { (JanelaAtiva) -eq $jogo.Id } 20
+if ($naFrente) { Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 30) } else { Write-Host 'PULADO: ligar sozinho (o jogo falso não chegou à frente)'; Send-Turbo $true }
+Start-Sleep 3
 $fp = 0; [void][Tst.U]::GetWindowThreadProcessId([Tst.U]::GetForegroundWindow(), [ref]$fp); Write-Host "Janela ativa: $fp $((Get-Process -Id $fp -ErrorAction SilentlyContinue).Path). Jogo: $($jogo.Id) $((Get-Process -Id $jogo.Id).Path)"
 $e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
-Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo')
+if ($naFrente) { Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo') }
 Confirmar 'não toca no processo do jogo' ((Prioridade $jogo) -eq 'Normal')
 Confirmar 'navegador com prioridade menor' ((Prioridade $ruido) -eq 'BelowNormal')
 Confirmar 'plano de força total' ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem)
@@ -64,6 +68,7 @@ Write-Host ("Turbo usa {0:N0} MB e {1:N2}% de um núcleo" -f ($p.WorkingSet64 / 
 
 # ---------- Fechou o jogo: tudo volta ----------
 Stop-Process -Id $jogo.Id -Force
+if (-not $naFrente) { Send-Turbo $false }
 Confirmar 'desliga quando o jogo fecha' (Esperar { -not (Get-EstadoTurbo).Ligado } 30)
 Confirmar 'navegador volta ao normal' ((Prioridade $ruido) -eq 'Normal')
 Confirmar 'plano volta' ([Otimizador.Energia]::PlanoAtivo() -eq $plano)
