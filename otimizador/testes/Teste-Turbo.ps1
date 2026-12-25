@@ -2,6 +2,8 @@
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'Use apenas no CI.' }
 . "$PSScriptRoot\..\app\carregar.ps1"
+# No CI este script nasce abaixo do normal e ficaria sem processador com o jogo falso ligado.
+[Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'High'
 $falhas = 0
 function Confirmar([string]$Nome, $Ok) { if ($Ok) { Write-Host "ok    $Nome" } else { Write-Host "FALHA $Nome"; $script:falhas++ } }
 function Esperar([scriptblock]$C, [int]$S) { $f = (Get-Date).AddSeconds($S); while ((Get-Date) -lt $f) { if (& $C) { return $true }; Start-Sleep -Milliseconds 300 }; $false }
