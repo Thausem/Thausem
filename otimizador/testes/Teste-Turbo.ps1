@@ -99,5 +99,6 @@ Confirmar 'próxima abertura restaura' ((App '-Turbo desligar').Codigo -eq 0 -an
 # ---------- Manual e desinstalação ----------
 Confirmar 'volta ao manual' ((App '-Turbo manual').Codigo -eq 0 -and -not (Get-ScheduledTask 'Thausem Turbo' -ErrorAction SilentlyContinue))
 [void](App '-Turbo ligar'); [void](App '-Turbo desligar'); Confirmar 'sem automático, o processo sai sozinho' (Esperar { -not @(Processos-Turbo).Count } 20)
+Stop-Process -Id (@($nav.Id, $outro) + @(Abas)) -Force
 if (Test-Path "$dados\turbo-erro.txt") { Confirmar "sem erro anotado: $([IO.File]::ReadAllText("$dados\turbo-erro.txt"))" $false }
 Write-Host "Falhas: $falhas"; exit [int]($falhas -gt 0)
