@@ -53,6 +53,8 @@ function Get-ServicosDeTerceiros {
 
 # Apps de fábrica: @(nome do pacote, nome, nível)
 $script:AppsDeFabrica = @(
+    # O Windows 11 protege a política que desliga os Widgets; remover o app é o caminho suportado.
+    @('MicrosoftWindows.Client.WebExperience', 'Widgets (notícias e clima na barra de tarefas)', 'pro'),
     @('Microsoft.BingNews', 'Notícias', 'pro'), @('Microsoft.GetHelp', 'Obter Ajuda', 'pro'), @('Microsoft.Getstarted', 'Dicas', 'pro'), @('Microsoft.WindowsFeedbackHub', 'Hub de Comentários', 'pro'),
     @('Microsoft.WindowsMaps', 'Mapas', 'pro'), @('Microsoft.People', 'Pessoas', 'pro'), @('Microsoft.MixedReality.Portal', 'Realidade Misturada', 'pro'), @('Microsoft.Microsoft3DViewer', 'Visualizador 3D', 'pro'),
     @('Microsoft.SkypeApp', 'Skype', 'pro'), @('Microsoft.PowerAutomateDesktop', 'Power Automate', 'pro'), @('Microsoft.Windows.DevHome', 'Dev Home', 'pro'), @('Microsoft.MicrosoftOfficeHub', 'Propaganda do Microsoft 365', 'pro'),
@@ -191,9 +193,13 @@ function Get-CatalogoPro {
         Verificar = {
             $s = Get-MpComputerStatus -ErrorAction SilentlyContinue; $p = Get-MpPreference -ErrorAction SilentlyContinue
             if (-not $s -or -not $s.AntivirusEnabled -or -not $p) { return Res 'na' 'O Defender não é o antivírus em uso' }
-            if ($p.ScanAvgCPULoadFactor -gt 0 -and $p.ScanAvgCPULoadFactor -le 20 -and $p.EnableLowCpuPriority) { Res 'ok' "Até $($p.ScanAvgCPULoadFactor)% do processador" } else { Res 'pendente' "Até $($p.ScanAvgCPULoadFactor)% do processador" }
+            if ($p.ScanAvgCPULoadFactor -gt 0 -and $p.ScanAvgCPULoadFactor -le 20 -and $p.EnableLowCpuPriority) { Res 'ok' "Até $($p.ScanAvgCPULoadFactor)% do processador" } else { Res 'pendente' "$(if ($p.ScanAvgCPULoadFactor) { "Até $($p.ScanAvgCPULoadFactor)% do processador" } else { 'Sem limite de processador' })$(if (-not $p.EnableLowCpuPriority) { ', em prioridade normal' })" }
         }
-        Aplicar = { Set-Defender 'ScanAvgCPULoadFactor' 20; Set-Defender 'EnableLowCpuPriority' $true }
+        Aplicar = {
+            $p = Get-MpPreference -ErrorAction Stop
+            if ($p.ScanAvgCPULoadFactor -eq 0 -or $p.ScanAvgCPULoadFactor -gt 20) { Set-Defender 'ScanAvgCPULoadFactor' 20 }   # 0 = sem limite
+            if (-not $p.EnableLowCpuPriority) { Set-Defender 'EnableLowCpuPriority' $true }
+        }
     }
     New-ItemApp @{ Id = 'impressora'; Categoria = 'Serviços e tarefas'; Nivel = 'maximo'; Reinicia = $true; Nome = 'Serviço de impressão'
         Porque = 'Sem impressora, não faz falta. Desligado, "Imprimir em PDF" também para.'

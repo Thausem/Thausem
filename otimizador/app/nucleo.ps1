@@ -309,6 +309,7 @@ function Undo-Registro($r) {
         'reg' {
             $agora = ConvertTo-Guardavel (Get-Reg $r.caminho $r.nome)
             if (-not (Test-Igual $agora $r.depois) -and -not (Test-Igual $agora $r.antes)) { return "$($r.nome): você mudou depois; mantive o seu valor." }
+            if (Test-Igual $agora $r.antes) { return $null }   # já está como era
             $k = Open-Chave $r.caminho $true
             try {
                 if ($null -eq $r.tipoAntes) { $k.DeleteValue($r.nome, $false) }
@@ -318,7 +319,7 @@ function Undo-Registro($r) {
             if ($r.chaveNova -and $vazia) {
                 $p = Resolve-Chave $r.caminho
                 $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($p[0], 'Registry64')
-                try { $base.DeleteSubKey($p[1], $false) } finally { $base.Dispose() }
+                try { $base.DeleteSubKey($p[1], $false) } catch { Write-Andamento "Chave vazia mantida: $($r.caminho)" } finally { $base.Dispose() }
             }
         }
         'servico' { if ((Get-InicioServico $r.nome) -ne $r.antes) { Set-InicioServicoBruto $r.nome $r.antes $r.atrasadoAntes } }

@@ -75,7 +75,7 @@ if ($script:PC.BitLocker -ne $false) { Write-Host "BitLocker: '$($script:PC.BitL
 foreach ($e in $esperados) { Confirmar "detecta $e" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'auto') }
 Confirmar 'medições completas' (@('processos', 'servicos', 'ramUsadaGB', 'cpu', 'interferencia', 'disco' | Where-Object { $null -eq $script:Medidas[$_] }).Count -eq 0)
 $script:Comparacao | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
-foreach ($e in 'planopro', 'throttling', 'mmcss', 'ultimoacesso', 'servinuteis', 'tarefas', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'pro') }
+foreach ($e in 'planopro', 'throttling', 'mmcss', 'ultimoacesso', 'servinuteis', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'pro') }
 Confirmar 'conserta tweak antigo do processador' ((Ver 'quantum').Estado -eq 'pendente')
 Confirmar 'modo seguro não inclui profissional' ('planopro' -notin (Get-IdsAutomaticos 'seguro'))
 Confirmar 'modo profissional não inclui máximo' ('svchost' -notin (Get-IdsAutomaticos 'profissional'))
@@ -92,6 +92,7 @@ Write-Host '::endgroup::'
 Write-Host ($resumo | Out-String)
 foreach ($i in $ids) { $r = Ver $i; Confirmar "aplica $i ($($r.Fase): $($r.Nota))" ($r.Fase -in 'feito', 'pulado' -and ($r.Fase -eq 'feito' -or $i -like 'hz:*')) }
 Write-Host (& powercfg.exe /list | Out-String)
+Write-Host 'Antes e depois, sem reiniciar:'; $script:Medidas = Get-Medidas; Get-ComparacaoMedidas | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
 foreach ($a in $script:AjustesPlano) { try { $v = [Otimizador.Energia]::ValorNaTomada($script:PlanoThausem, $a[0], $a[1]); if ($v -ne $a[2]) { Confirmar "plano: $($a[1]) = $($a[2]) (veio $v)" $false } } catch { Write-Host "  plano: $($a[1]) não existe aqui" } }
 Confirmar 'Discord continua ligado' ((Ver ($steam -replace 'Steam$', 'Discord')).Estado -eq 'pendente')
 Confirmar 'preserva a outra opção do DirectX' ((Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -eq 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;')

@@ -390,11 +390,6 @@ function Get-Catalogo {
         Dados = @{ Bom = 'Desligada'; Ruim = 'Ligada'; Valores = @(, @('HKCU\Software\Policies\Microsoft\Windows\Explorer', 'DisableSearchBoxSuggestions', 1, 'DWord', 0)) }
         Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
     }
-    New-ItemApp @{ Id = 'widgets'; Categoria = 'Propaganda e rede'; Nivel = 'pro'; Reinicia = $true; Nome = 'Widgets (notícias e clima)'
-        Porque = 'Mantém processos do Edge abertos o tempo todo. Desligar tira o painel da barra de tarefas.'
-        Dados = @{ Bom = 'Desligados'; Ruim = 'Ligados'; Valores = @(, @('HKLM\SOFTWARE\Policies\Microsoft\Dsh', 'AllowNewsAndInterests', 0, 'DWord', 1)) }
-        Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
-    }
     New-ItemApp @{ Id = 'edgefundo'; Categoria = 'Propaganda e rede'; Nivel = 'pro'; Nome = 'Edge rodando sem estar aberto'
         Porque = 'O Edge fica na memória para abrir mais rápido. Se não é o seu navegador, é memória perdida. (O Edge passa a mostrar "gerenciado pela organização".)'
         Dados = @{ Bom = 'Bloqueado'; Ruim = 'Permitido'; Valores = @(
