@@ -42,14 +42,6 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\app\Otimizador.ps1 -Automatico
           Get-Content C:\ProgramData\ThausemOtimizador\marcas.json
           exit $LASTEXITCODE
-      - name: Fotos no log
-        if: always() && matrix.teste == 'janela'
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem "$env:RUNNER_TEMP\fotos" -Filter *.png) {
-            $b = [Drawing.Image]::FromFile($f.FullName); $m = New-Object IO.MemoryStream; $b.Save($m, 'Jpeg'); $t = [Convert]::ToBase64String($m.ToArray())
-            for ($i = 0; $i -lt $t.Length; $i += 4000) { Write-Output "FOTO $($f.BaseName) $($t.Substring($i, [math]::Min(4000, $t.Length - $i)))" }
-          }
       - uses: actions/upload-artifact@v4
         if: always() && matrix.teste == 'janela'
         with:
