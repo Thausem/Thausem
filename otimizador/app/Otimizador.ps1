@@ -2,9 +2,10 @@
 #   sem parâmetros   abre a janela
 #   -Analisar        só mostra o diagnóstico, no terminal
 #   -Automatico      analisa e corrige tudo que é automático, sem perguntar
+#   -Modo            seguro, profissional (padrão) ou maximo
 #   -SemReparos      com -Automatico, pula as etapas demoradas (DISM, SFC, chkdsk)
 #   -Desfazer        desfaz a última otimização
-param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer)
+param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer, [ValidateSet('seguro', 'profissional', 'maximo')][string]$Modo = 'profissional')
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -44,12 +45,13 @@ try {
         exit [int]($u.Falhas.Count -gt 0)
     }
     Invoke-Analise
-    if ($Automatico) { $resumo = Invoke-Otimizacao (Get-IdsAutomaticos -SemDemorados:$SemReparos) }
+    if ($Automatico) { $resumo = Invoke-Otimizacao (Get-IdsAutomaticos $Modo -SemDemorados:$SemReparos) }
     Write-Host "`n$($script:PC.Windows)`n$(Get-ResumoPC)"
+    Write-Host "`nMedições" -ForegroundColor Cyan; $script:Comparacao | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
     foreach ($g in $script:Resultados | Group-Object Categoria) {
         Write-Host "`n$($g.Name)" -ForegroundColor Cyan
         foreach ($r in $g.Group) {
-            $m = if ($r.Fase) { $r.Fase } elseif ($r.Estado -eq 'pendente') { if ($r.Nivel -eq 'auto') { 'corrigir' } else { 'opcional' } } else { $r.Estado }
+            $m = if ($r.Fase) { $r.Fase } elseif ($r.Estado -eq 'pendente') { if ($r.Nivel -eq 'auto') { 'corrigir' } else { $r.Nivel } } else { $r.Estado }
             Write-Host ("  [{0}] {1}: {2} {3} {4}" -f $m, $r.Nome, $r.Atual, $r.Nota, $r.Dica).TrimEnd()
         }
     }

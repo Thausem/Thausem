@@ -1,6 +1,8 @@
 ﻿# Catálogo: tudo que o app verifica e corrige.
 #   auto      já vem marcado: seguro para qualquer PC e reversível
-#   opcional  tem um lado ruim ou é gosto pessoal: vem desmarcado, com a explicação
+#   pro       ajuste de profissional, reversível, com um custo pequeno: marcado no modo Profissional
+#   maximo    troca um recurso ou conforto por leveza: marcado só no modo Máximo
+#   opcional  gosto pessoal ou risco que só você pode aceitar: nenhum modo marca
 #   aviso     o app não consegue (ou não deve) resolver sozinho: diz o que fazer
 # Verificar recebe o próprio item e devolve Res <estado> <texto>.
 # Estados: ok | pendente | aviso | na (não se aplica a este PC)
@@ -106,18 +108,6 @@ function Get-TempoDeBoot {
         [pscustomobject]@{ Segundos = [math]::Round([int]$ms / 1000); Data = $e.TimeCreated }
     } catch { $null }
 }
-function Get-Medidas {
-    $b = Get-TempoDeBoot
-    $so = Get-CimInstance Win32_OperatingSystem
-    [ordered]@{
-        data         = (Get-Date).ToString('s')
-        boot         = $(if ($b) { $b.Segundos })
-        livreGB      = [math]::Round((New-Object IO.DriveInfo $env:SystemDrive).AvailableFreeSpace / 1GB, 1)
-        ramUsadaGB   = [math]::Round(($so.TotalVisibleMemorySize - $so.FreePhysicalMemory) / 1MB, 1)
-        processos    = @(Get-Process).Count
-        inicializacao = @(Get-Inicializacao | Where-Object { Test-InicializacaoLigada $_ }).Count
-    }
-}
 function Get-NvidiaDados {
     $exe = "$env:SystemRoot\System32\nvidia-smi.exe"
     if (-not (Test-Path -LiteralPath $exe)) { return $null }
@@ -164,6 +154,7 @@ function Get-Catalogo {
             switch ([Otimizador.Energia]::PlanoAtivo()) {
                 $script:Economia { Res 'pendente' 'Economia de energia: vai para Equilibrado' }
                 $script:Equilibrado { Res 'ok' 'Equilibrado' }
+                $script:PlanoThausem { Res 'ok' 'Thausem Desempenho' }
                 default { Res 'ok' 'Alto desempenho ou plano do fabricante' }
             }
         }
@@ -172,6 +163,7 @@ function Get-Catalogo {
     New-ItemApp @{ Id = 'modo'; Categoria = 'Desempenho'; Nivel = 'auto'; Nome = 'Modo de energia "Melhor desempenho"'
         Porque = 'Faz o processador subir para a velocidade máxima mais rápido. Vale só na tomada; na bateria nada muda.'
         Verificar = {
+            if ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem) { return Res 'ok' 'Já incluído no plano Thausem Desempenho' }
             # Com o plano Economia, a correção acima troca para Equilibrado antes de chegar aqui.
             if ([Otimizador.Energia]::PlanoAtivo() -notin $script:Equilibrado, $script:Economia) { return Res 'na' 'O plano atual não usa esse modo' }
             if ($script:PC.X3DDuplo) { return Res 'ok' 'Mantido: seu Ryzen X3D precisa do modo Equilibrado para pôr os jogos nos núcleos certos' }
@@ -247,9 +239,9 @@ function Get-Catalogo {
             $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName 'ScheduledDefrag' -ErrorAction SilentlyContinue
             if (-not $t) { Res 'na' 'Tarefa não existe neste Windows' } elseif ($t.State -eq 'Disabled') { Res 'pendente' 'Desligada' } else { Res 'ok' 'Ligada' }
         }
-        Aplicar = { Enable-Tarefa '\Microsoft\Windows\Defrag\' 'ScheduledDefrag' }
+        Aplicar = { Set-Tarefa '\Microsoft\Windows\Defrag\' 'ScheduledDefrag' $true }
     }
-    New-ItemApp @{ Id = 'visual'; Categoria = 'Desempenho'; Nivel = 'opcional'; Nome = 'Menos transparência e animações'
+    New-ItemApp @{ Id = 'visual'; Categoria = 'Desempenho'; Nivel = 'maximo'; Nome = 'Menos transparência e animações'
         Porque = 'Alivia PCs com pouca memória ou processador simples. Num PC forte a diferença é só visual.'
         Dados = @{ Bom = 'Já reduzidas'; Ruim = 'Ligadas'; Valores = @(
                 @('HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize', 'EnableTransparency', 0, 'DWord', 1),
@@ -310,7 +302,7 @@ function Get-Catalogo {
             if ($script:PC.MesmoUsuario) { [Otimizador.Sistema]::Mouse(0, 0, 0) }
         }
     }
-    New-ItemApp @{ Id = 'hags'; Categoria = 'Jogos e tela'; Nivel = 'opcional'; Reinicia = $true; Nome = 'Agendamento de GPU por hardware'
+    New-ItemApp @{ Id = 'hags'; Categoria = 'Jogos e tela'; Nivel = $(if ($script:PC.Placas.Name -match 'RTX [45]0\d\d') { 'pro' } else { 'opcional' }); Reinicia = $true; Nome = 'Agendamento de GPU por hardware'
         Porque = 'Necessário para o Frame Generation (DLSS 3+). Em alguns PCs piora a gravação de tela, por isso é opcional.'
         Dados = @{ Chave = 'HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' }
         Verificar = {
@@ -345,16 +337,6 @@ function Get-Catalogo {
     }
 
     # =============== INICIALIZAÇÃO ===============
-    New-ItemApp @{ Id = 'tempoboot'; Categoria = 'Inicialização'; Nome = 'Tempo para ligar'
-        Porque = 'Medido pelo próprio Windows na última vez que ligou, até a área de trabalho aparecer.'
-        Verificar = {
-            $b = Get-TempoDeBoot
-            if (-not $b) { return Res 'na' 'O Windows ainda não mediu' }
-            $a = @(Get-Sessoes | Where-Object { $_.Dados.medidas.boot -and [datetime]$_.Dados.medidas.data -lt $b.Data })
-            $txt = "$($b.Segundos) s"; if ($a.Count) { $txt += " (antes da otimização de $(([datetime]$a[0].Dados.medidas.data).ToString('dd/MM')): $($a[0].Dados.medidas.boot) s)" }
-            if ($b.Segundos -gt 60) { Res 'aviso' $txt 'Está demorando. Desmarque programas da inicialização abaixo e veja se o Windows está num SSD.' } else { Res 'ok' $txt }
-        }
-    }
     foreach ($e in @(Get-Inicializacao | Group-Object { "$($_.Chave)|$($_.Valor)" } | ForEach-Object { $_.Group[0] })) {
         $texto = "$($e.Nome) $($e.Comando)"
         $nivel = if ($e.Nome -match $script:InicioDispensavel) { 'auto' } else { 'opcional' }
@@ -379,7 +361,7 @@ function Get-Catalogo {
             }
         }
     }
-    New-ItemApp @{ Id = 'faststartup'; Categoria = 'Inicialização'; Nivel = 'opcional'; Reinicia = $true; Nome = 'Inicialização rápida'
+    New-ItemApp @{ Id = 'faststartup'; Categoria = 'Inicialização'; Nivel = $(if ($script:PC.Portatil) { 'opcional' } else { 'pro' }); Reinicia = $true; Nome = 'Inicialização rápida'
         Porque = 'Com ela, "Desligar" não desliga de verdade e problemas de driver se acumulam. Sem ela, ligar leva alguns segundos a mais.'
         Dados = @{ Bom = 'Desligada'; Ruim = 'Ligada'; Valores = @(, @('HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power', 'HiberbootEnabled', 0, 'DWord', 0)) }
         Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
@@ -403,17 +385,17 @@ function Get-Catalogo {
                 @('HKCU\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo', 'Enabled', 0, 'DWord', 1)) }
         Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
     }
-    New-ItemApp @{ Id = 'bing'; Categoria = 'Propaganda e rede'; Nivel = 'opcional'; Reinicia = $true; Nome = 'Pesquisa da web no menu Iniciar'
+    New-ItemApp @{ Id = 'bing'; Categoria = 'Propaganda e rede'; Nivel = 'pro'; Reinicia = $true; Nome = 'Pesquisa da web no menu Iniciar'
         Porque = 'Sem ela a busca mostra só o que está no seu PC, mais direto. Você perde os resultados do Bing no Iniciar.'
         Dados = @{ Bom = 'Desligada'; Ruim = 'Ligada'; Valores = @(, @('HKCU\Software\Policies\Microsoft\Windows\Explorer', 'DisableSearchBoxSuggestions', 1, 'DWord', 0)) }
         Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
     }
-    New-ItemApp @{ Id = 'widgets'; Categoria = 'Propaganda e rede'; Nivel = 'opcional'; Reinicia = $true; Nome = 'Widgets (notícias e clima)'
+    New-ItemApp @{ Id = 'widgets'; Categoria = 'Propaganda e rede'; Nivel = 'pro'; Reinicia = $true; Nome = 'Widgets (notícias e clima)'
         Porque = 'Mantém processos do Edge abertos o tempo todo. Desligar tira o painel da barra de tarefas.'
         Dados = @{ Bom = 'Desligados'; Ruim = 'Ligados'; Valores = @(, @('HKLM\SOFTWARE\Policies\Microsoft\Dsh', 'AllowNewsAndInterests', 0, 'DWord', 1)) }
         Verificar = $script:VerificarReg; Aplicar = $script:AplicarReg
     }
-    New-ItemApp @{ Id = 'edgefundo'; Categoria = 'Propaganda e rede'; Nivel = 'opcional'; Nome = 'Edge rodando sem estar aberto'
+    New-ItemApp @{ Id = 'edgefundo'; Categoria = 'Propaganda e rede'; Nivel = 'pro'; Nome = 'Edge rodando sem estar aberto'
         Porque = 'O Edge fica na memória para abrir mais rápido. Se não é o seu navegador, é memória perdida. (O Edge passa a mostrar "gerenciado pela organização".)'
         Dados = @{ Bom = 'Bloqueado'; Ruim = 'Permitido'; Valores = @(
                 @('HKLM\SOFTWARE\Policies\Microsoft\Edge', 'StartupBoostEnabled', 0, 'DWord', 1), @('HKLM\SOFTWARE\Policies\Microsoft\Edge', 'BackgroundModeEnabled', 0, 'DWord', 1)) }
@@ -700,7 +682,7 @@ function Get-Catalogo {
         }
     }
     New-ItemApp @{ Id = 'protecoes'; Categoria = 'Segurança'; Nome = 'Proteções do Windows 11'
-        Porque = 'Anticheats como Vanguard e FACEIT podem exigir Secure Boot, TPM ou integridade de memória, então o app nunca desliga essas proteções para ganhar FPS.'
+        Porque = 'Anticheats como Vanguard e FACEIT podem exigir Secure Boot, TPM ou integridade de memória, então nenhum modo do app desliga essas proteções.'
         Verificar = {
             $sb = $null; try { $sb = Confirm-SecureBootUEFI -ErrorAction Stop } catch { $sb = $false }
             $tpm = $false; try { $tpm = (Get-Tpm -ErrorAction Stop).TpmReady } catch { $tpm = $false }
@@ -711,4 +693,6 @@ function Get-Catalogo {
             if ($sb -and $tpm) { Res 'ok' $t } else { Res 'aviso' $t 'Se algum jogo reclamar, ligue Secure Boot e TPM (fTPM/PTT) na BIOS. Se usa BitLocker, tenha a chave de recuperação em mãos antes.' }
         }
     }
+
+    Get-CatalogoPro
 }

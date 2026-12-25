@@ -4,7 +4,7 @@ function Show-Janela {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     $script:J = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\janela.xaml"))
     $script:C = @{}
-    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer') { $script:C[$n] = $script:J.FindName($n) }
+    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer', 'Modos', 'ModoTexto', 'ModoSeguro', 'ModoProfissional', 'ModoMaximo') { $script:C[$n] = $script:J.FindName($n) }
 
     # Em telas pequenas, cabe acima da barra de tarefas.
     $area = [Windows.SystemParameters]::WorkArea
@@ -13,8 +13,8 @@ function Show-Janela {
     # ---------- Grupos, na ordem do que importa ----------
     $script:Listas = @{}; $script:Expansores = @{}
     $script:NomesGrupo = [ordered]@{
-        fazendo = 'Fazendo agora'; falhou = 'Não deu certo'; feito = 'Feito agora'; corrigir = 'Para corrigir'; voce = 'Depende de você'
-        opcional = 'Opcional: leia antes de marcar'; certo = 'Já está certo'; na = 'Não se aplica a este PC'
+        fazendo = 'Fazendo agora'; falhou = 'Não deu certo'; feito = 'Feito agora'; corrigir = 'Para otimizar neste modo'; medidas = 'Medições do seu PC'
+        voce = 'Depende de você'; opcional = 'Fora deste modo: leia antes de marcar'; certo = 'Já está certo'; na = 'Não se aplica a este PC'
     }
     foreach ($g in $script:NomesGrupo.Keys) {
         $lista = New-Object 'Collections.ObjectModel.ObservableCollection[Otimizador.Linha]'
@@ -24,7 +24,9 @@ function Show-Janela {
         $t = New-Object Windows.Controls.TextBlock; $t.FontSize = 17; $t.FontWeight = 'SemiBold'; $t.Margin = '6,4,0,8'; $ex.Header = $t
         [void]$script:C.Grupos.Children.Add($ex); $script:Listas[$g] = $lista; $script:Expansores[$g] = $ex
     }
-    $script:Linhas = @{}
+    $script:Linhas = [ordered]@{}; $script:Modo = 'profissional'
+    foreach ($b in 'ModoSeguro', 'ModoProfissional', 'ModoMaximo') { $script:C[$b].Add_Checked({ Set-Modo $this.Tag }) }
+    Set-Modo 'profissional'
 
     # ---------- Processo de trabalho ----------
     $script:Ponte = [hashtable]::Synchronized(@{ Fila = (New-Object 'Collections.Concurrent.ConcurrentQueue[object]'); Parar = $false; Tela = $null; Pasta = $PSScriptRoot })
@@ -42,7 +44,7 @@ function Show-Janela {
     $script:C.Desfazer.Add_Click({
             $s = @(Get-Sessoes -ParaDesfazer)
             if (-not $s.Count) { return }
-            $q = "Voltar $(Format-Conta $s[0].Restam 'configuração mudada' 'configurações mudadas') em $(([datetime]($s[0].Dados.id -split '_')[0]).ToString('dd/MM/yyyy')) ao que eram antes?`n`nLimpezas e reparos não têm volta."
+            $q = "Voltar $(Format-Conta $s[0].Restam 'configuração mudada' 'configurações mudadas') em $(([datetime]($s[0].Dados.id -split '_')[0]).ToString('dd/MM/yyyy')) ao que eram antes?`n`nLimpezas, reparos e apps removidos não têm volta."
             if ([Windows.MessageBox]::Show($script:J, $q, 'Desfazer', 'YesNo', 'Question') -eq 'Yes') { Start-Trabalho 'desfazer' }
         })
     $script:C.Relatorio.Add_Click({ Start-Process explorer.exe "`"$($script:PastaDados)\relatorios\ultimo.html`"" })
@@ -78,6 +80,7 @@ function Start-Trabalho([string]$Etapa, [string[]]$Ids = @()) {
     $script:Etapa = $Etapa; $script:Ponte.Parar = $false
     if ($Etapa -ne 'otimizar') { foreach ($l in $script:Listas.Values) { $l.Clear() }; $script:Linhas.Clear(); Update-Grupos }
     foreach ($b in 'Otimizar', 'Analisar', 'Desfazer', 'Relatorio') { $script:C[$b].IsEnabled = $false }
+    $script:C.Modos.IsEnabled = $false
     $script:C.Reiniciar.Visibility = 'Collapsed'; $script:C.Otimizar.Visibility = 'Visible'; $script:C.Barra.IsIndeterminate = $true
     $script:C.Titulo.Text = @{ analisar = 'Analisando o seu PC'; otimizar = 'Otimizando o seu PC'; desfazer = 'Desfazendo' }[$Etapa]
     if ($Etapa -eq 'otimizar') {
@@ -124,7 +127,7 @@ function Read-Fila {
             'fim' { Stop-Trabalho; Show-Fim $m.Valor }
             'erro' {
                 Stop-Trabalho; $script:C.Titulo.Text = 'Algo deu errado'; $script:C.Andamento.Text = 'O que já foi feito está no histórico e pode ser desfeito.'
-                $script:C.Analisar.IsEnabled = $true; $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
+                $script:C.Analisar.IsEnabled = $true; $script:C.Modos.IsEnabled = $true; $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
                 Show-Erro $m.Valor
             }
         }
@@ -140,20 +143,49 @@ function Stop-Trabalho {
 
 function Set-Linha($r) {
     $grupo = if ($r.Fase -eq 'fazendo') { 'fazendo' } elseif ($r.Fase -eq 'feito') { 'feito' } elseif ($r.Fase -in 'falhou', 'pulado') { 'falhou' }
-    else { switch ($r.Estado) { 'pendente' { if ($r.Nivel -eq 'auto') { 'corrigir' } else { 'opcional' } } 'aviso' { 'voce' } 'ok' { 'certo' } 'erro' { 'voce' } default { 'na' } } }
+    else { switch ($r.Estado) { 'medida' { 'medidas' } 'pendente' { if ($r.Nivel -in $script:NiveisDoModo[$script:Modo]) { 'corrigir' } else { 'opcional' } } 'aviso' { 'voce' } 'ok' { 'certo' } 'erro' { 'voce' } default { 'na' } } }
     $l = $script:Linhas[$r.Id]
     if ($l) { [void]$script:Listas[$l.Grupo].Remove($l) }
-    else { $l = New-Object Otimizador.Linha; $l.Id = $r.Id; $l.Nome = $r.Nome; $l.Categoria = $r.Categoria; $l.Porque = $r.Porque; $l.Marcado = ($grupo -eq 'corrigir'); $script:Linhas[$r.Id] = $l }
-    $l.Link = $r.Link; $l.Grupo = $grupo
+    else { $l = New-Object Otimizador.Linha; $l.Id = $r.Id; $l.Nome = $r.Nome; $l.Categoria = $r.Categoria; $l.Porque = $r.Porque; $l.Marcado = ($grupo -eq 'corrigir'); $l.Demorado = $r.Demorado; $script:Linhas[$r.Id] = $l }
+    $l.Link = $r.Link; $l.Grupo = $grupo; $l.Nivel = $r.Nivel
     $l.Detalhe = (@($r.Atual, $r.Nota) | Where-Object { $_ }) -join '. ' -replace '\.\. ', '. '
     $l.Dica = $r.Dica
     $l.PodeMarcar = $grupo -in 'corrigir', 'opcional' -and $script:Etapa -ne 'otimizar'
+    if ($grupo -eq 'medidas') { $e = @{ melhor = @('Melhorou', '#5FD39A'); pior = @('Piorou', '#FF8E8E'); neutro = @('', '#A3ABBD') }[$r.Nivel]; $l.Situacao = $e[0]; $l.Cor = $e[1]; $script:Listas[$grupo].Add($l); return }
     $estilo = @{ fazendo = @('Fazendo...', '#7FB2FF'); feito = @('Feito', '#5FD39A'); falhou = @('Não feito', '#FF8E8E'); corrigir = @('Corrigir', '#7FB2FF')
         voce = @('Atenção', '#F2C46D'); opcional = @('Opcional', '#A3ABBD'); certo = @('Certo', '#5FD39A'); na = @('', '#A3ABBD') }[$grupo]
     $l.Situacao = $estilo[0]; $l.Cor = $estilo[1]
     if ($r.Estado -eq 'erro') { $l.Situacao = 'Não verifiquei' }
-    if ($grupo -eq 'corrigir' -and $r.Demorado) { $l.Situacao = 'Corrigir (demora)' }
+    if ($r.Estado -eq 'pendente' -and $grupo -in 'corrigir', 'opcional') { Set-Rotulo $l }
     $script:Listas[$grupo].Add($l)
+}
+
+function Set-Rotulo($l) {
+    $l.Cor = if ($l.Grupo -eq 'corrigir') { '#7FB2FF' } else { '#A3ABBD' }
+    $l.Situacao = @{ auto = 'Corrigir'; pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$l.Nivel]
+    if ($l.Demorado) { $l.Situacao += ' (demora)' }
+}
+
+$script:NiveisDoModo = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo') }
+function Set-Modo([string]$Modo) {
+    $script:Modo = $Modo
+    $script:C.ModoTexto.Text = @{
+        seguro = 'Só o que está errado ou desligado sem motivo. Serve para qualquer PC.'
+        profissional = 'O que um técnico faria: plano de energia próprio, serviços e tarefas de telemetria, placa de rede, apps de fábrica. Tem custos pequenos, descritos em cada item.'
+        maximo = 'Abre mão de recursos do Windows (busca rápida, animações, avisos de apps fechados) para deixar tudo o mais leve possível. Leia a lista antes.'
+    }[$Modo]
+    # Repassa a lista na ordem original e remarca conforme o modo.
+    foreach ($g in 'corrigir', 'opcional') { $script:Listas[$g].Clear() }
+    foreach ($l in @($script:Linhas.Values | Where-Object { $_.Grupo -in 'corrigir', 'opcional' })) {
+        $l.Grupo = if ($l.Nivel -in $script:NiveisDoModo[$Modo]) { 'corrigir' } else { 'opcional' }
+        $l.Marcado = $l.Grupo -eq 'corrigir'; Set-Rotulo $l; $script:Listas[$l.Grupo].Add($l)
+    }
+    if (-not $script:Tarefa) { Update-Grupos; if ($script:Linhas.Count) { Update-Botao; Update-Titulo } }
+}
+function Update-Titulo {
+    if ($script:Etapa -ne 'analisar') { return }
+    $n = $script:Listas.corrigir.Count
+    $script:C.Titulo.Text = if ($n) { "$(Format-Conta $n 'ajuste' 'ajustes') para fazer" } else { 'Neste modo, já está tudo feito' }
 }
 
 function Update-Grupos {
@@ -172,19 +204,19 @@ function Update-Botao {
 function Show-Fim($v) {
     $script:C.Resumo.Text = "$($v.Windows)`n$($v.Pc)"
     foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $l.Grupo -in 'corrigir', 'opcional' }
-    foreach ($b in 'Analisar', 'Relatorio') { $script:C[$b].IsEnabled = $true }
+    foreach ($b in 'Analisar', 'Relatorio', 'Modos') { $script:C[$b].IsEnabled = $true }
     $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
     Update-Grupos; Update-Botao
-    $n = $script:Listas.corrigir.Count; $voce = $script:Listas.voce.Count
+    $voce = $script:Listas.voce.Count
     $resto = if ($voce) { "$(Format-Conta $voce 'ponto depende' 'pontos dependem') de você; veja a lista." } else { '' }
     if ($script:Etapa -eq 'otimizar') {
         $s = $v.Saida; $feitas = Format-Conta $s.Feitos 'correção feita' 'correções feitas'
         $script:C.Titulo.Text = if ($s.Parado) { "Parado: $feitas" } elseif ($s.Falhas) { "$feitas, $(Format-Conta $s.Falhas 'não deu certo' 'não deram certo')" } else { "Pronto: $feitas" }
-        $script:C.Andamento.Text = (@($(if ($s.Reiniciar) { 'Reinicie para concluir.' }), $resto, $(if ($s.PontoRestauracao -ne 'criado') { 'O Windows não criou o ponto de restauração, mas o botão Desfazer funciona.' })) | Where-Object { $_ }) -join ' '
+        $script:C.Andamento.Text = (@($(if ($s.Reiniciar) { 'Reinicie para concluir. Depois abra o app de novo para ver as medições de antes e depois.' }), $resto, $(if ($s.PontoRestauracao -ne 'criado') { 'O Windows não criou o ponto de restauração, mas o botão Desfazer funciona.' })) | Where-Object { $_ }) -join ' '
         if ($s.Feitos) { $script:C.Reiniciar.Visibility = 'Visible'; if (-not $script:C.Otimizar.IsEnabled) { $script:C.Otimizar.Visibility = 'Collapsed' } }
     } else {
-        $script:C.Titulo.Text = if ($n) { "$(Format-Conta $n 'coisa' 'coisas') para corrigir" } else { 'Tudo que dá para corrigir sozinho já está certo' }
-        $script:C.Andamento.Text = "$($script:Linhas.Count) pontos verificados. $resto"
+        Update-Titulo
+        $script:C.Andamento.Text = "$($script:Linhas.Count - $script:Listas.medidas.Count) pontos verificados. $resto"
         if ($script:Etapa -eq 'desfazer') {
             $s = $v.Saida; $script:C.Titulo.Text = "Desfeito: $(Format-Conta $s.Desfeitos 'configuração voltou ao que era' 'configurações voltaram ao que eram')"
             $script:C.Andamento.Text = (@($s.Falhas) + @($s.Mantidos) | Where-Object { $_ }) -join ' | '

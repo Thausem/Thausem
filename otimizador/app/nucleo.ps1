@@ -87,6 +87,7 @@ function Initialize-Contexto {
         Nucleos    = [int]$cpu.NumberOfCores
         Threads    = [int]$cpu.NumberOfLogicalProcessors
         Ram        = $ram
+        RamKB      = [int]($cs.TotalPhysicalMemory / 1KB)
         Placas     = @(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -like 'PCI*' -or $_.PNPDeviceID -like 'ACPI*' })
         LigadoDesde = $so.LastBootUpTime
         Fraco      = ($ram -le 8 -or $cpu.NumberOfCores -le 2)
@@ -200,9 +201,52 @@ function Set-InicioServico([string]$Nome, [int]$Inicio, [bool]$Atrasado = $false
     Set-InicioServicoBruto $Nome $Inicio $Atrasado
 }
 
-function Enable-Tarefa([string]$Pasta, [string]$Nome) {
-    Add-Historico @{ tipo = 'tarefa'; pasta = $Pasta; nome = $Nome }
-    Enable-ScheduledTask -TaskPath $Pasta -TaskName $Nome -ErrorAction Stop | Out-Null
+function Set-TarefaBruta([string]$Pasta, [string]$Nome, [bool]$Ligada) {
+    if ($Ligada) { Enable-ScheduledTask -TaskPath $Pasta -TaskName $Nome -ErrorAction Stop | Out-Null }
+    else { Disable-ScheduledTask -TaskPath $Pasta -TaskName $Nome -ErrorAction Stop | Out-Null }
+}
+function Set-Tarefa([string]$Pasta, [string]$Nome, [bool]$Ligada) {
+    Add-Historico @{ tipo = 'tarefa'; pasta = $Pasta; nome = $Nome; ligada = $Ligada }
+    Set-TarefaBruta $Pasta $Nome $Ligada
+}
+
+function Set-PlacaRede([string]$Placa, [string]$Chave, [string]$Antes, [string]$Valor) {
+    # Só vale depois de reiniciar, para não derrubar a internet no meio da otimização.
+    Add-Historico @{ tipo = 'placa'; placa = $Placa; chave = $Chave; antes = $Antes; depois = $Valor }
+    Set-NetAdapterAdvancedProperty -Name $Placa -RegistryKeyword $Chave -RegistryValue $Valor -NoRestart -ErrorAction Stop
+}
+function Set-Defender([string]$Opcao, $Valor) {
+    Add-Historico @{ tipo = 'defender'; opcao = $Opcao; antes = (Get-MpPreference -ErrorAction Stop).$Opcao; depois = $Valor }
+    $p = @{ $Opcao = $Valor }; Set-MpPreference @p -ErrorAction Stop
+}
+function Set-CompressaoMemoria([bool]$Ligada) {
+    Add-Historico @{ tipo = 'compressao'; antes = (-not $Ligada) }
+    if ($Ligada) { Enable-MMAgent -MemoryCompression -ErrorAction Stop } else { Disable-MMAgent -MemoryCompression -ErrorAction Stop }
+}
+function Set-Hibernacao([bool]$Ligada) {
+    Add-Historico @{ tipo = 'hibernacao'; antes = (-not $Ligada) }
+    Invoke-Programa 'powercfg.exe' @('/hibernate', $(if ($Ligada) { 'on' } else { 'off' })) | Out-Null
+}
+
+$script:PlanoThausem = '7a4e5d10-5a1c-4d6e-9b1f-746861757365'
+function New-PlanoThausem($Ajustes) {
+    # Parte do Equilibrado, e não do "Desempenho Máximo": assim o Windows continua sabendo
+    # separar núcleos rápidos e econômicos nos processadores híbridos.
+    $antes = [Otimizador.Energia]::PlanoAtivo()
+    if ((Invoke-Programa 'powercfg.exe' @('/list')) -match $script:PlanoThausem) { Invoke-Programa 'powercfg.exe' @('/delete', $script:PlanoThausem) | Out-Null }
+    Add-Historico @{ tipo = 'plano'; antes = $antes; depois = $script:PlanoThausem; criado = $true }
+    Invoke-Programa 'powercfg.exe' @('/duplicatescheme', '381b4222-f694-41f0-9685-ff5bb260df2e', $script:PlanoThausem) | Out-Null
+    Invoke-Programa 'powercfg.exe' @('/changename', $script:PlanoThausem, 'Thausem Desempenho', 'Criado pelo Thausem Otimizador') | Out-Null
+    # Mantém os tempos de tela e de suspensão que você já usa.
+    foreach ($t in @(@('7516b95f-f776-4464-8c53-06167f40cc99', '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e'), @('238c9fa8-0aad-41ed-83f4-97be242c8f20', '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'))) {
+        try { $Ajustes += , @($t[0], $t[1], [Otimizador.Energia]::ValorNaTomada($antes, $t[0], $t[1])) } catch { Write-Andamento 'Tempo de tela não lido' }
+    }
+    $sem = 0
+    foreach ($a in $Ajustes) {
+        try { Invoke-Programa 'powercfg.exe' @('/setacvalueindex', $script:PlanoThausem, $a[0], $a[1], "$($a[2])") | Out-Null } catch { $sem++ }
+    }
+    Invoke-Programa 'powercfg.exe' @('/setactive', $script:PlanoThausem) | Out-Null
+    if ($sem) { "$sem ajustes não existem neste PC" }
 }
 
 function Set-PlanoEnergia([string]$Guid) {
@@ -277,9 +321,21 @@ function Undo-Registro($r) {
                 try { $base.DeleteSubKey($p[1], $false) } finally { $base.Dispose() }
             }
         }
-        'servico' { Set-InicioServicoBruto $r.nome $r.antes $r.atrasadoAntes }
-        'tarefa' { Disable-ScheduledTask -TaskPath $r.pasta -TaskName $r.nome -ErrorAction Stop | Out-Null }
-        'plano' { Invoke-Programa 'powercfg.exe' @('/setactive', $r.antes) | Out-Null }
+        'servico' { if ((Get-InicioServico $r.nome) -ne $r.antes) { Set-InicioServicoBruto $r.nome $r.antes $r.atrasadoAntes } }
+        # Históricos da primeira versão não tinham "ligada": lá as tarefas só eram ligadas.
+        'tarefa' {
+            $ligar = -not ($null -eq $r.ligada -or $r.ligada)
+            $t = Get-ScheduledTask -TaskPath $r.pasta -TaskName $r.nome -ErrorAction SilentlyContinue
+            if ($t -and (($t.State -ne 'Disabled') -ne $ligar)) { Set-TarefaBruta $r.pasta $r.nome $ligar }
+        }
+        'placa' { Set-NetAdapterAdvancedProperty -Name $r.placa -RegistryKeyword $r.chave -RegistryValue $r.antes -NoRestart -ErrorAction Stop }
+        'defender' { $p = @{ $r.opcao = $r.antes }; Set-MpPreference @p -ErrorAction Stop }
+        'compressao' { if ($r.antes) { Enable-MMAgent -MemoryCompression -ErrorAction Stop } else { Disable-MMAgent -MemoryCompression -ErrorAction Stop } }
+        'hibernacao' { Invoke-Programa 'powercfg.exe' @('/hibernate', $(if ($r.antes) { 'on' } else { 'off' })) | Out-Null }
+        'plano' {
+            Invoke-Programa 'powercfg.exe' @('/setactive', $r.antes) | Out-Null
+            if ($r.criado -and (Invoke-Programa 'powercfg.exe' @('/list')) -match $r.depois) { Invoke-Programa 'powercfg.exe' @('/delete', $r.depois) | Out-Null }
+        }
         'modo' { [Otimizador.Energia]::DefinirModo($r.antes) }
         'energia' {
             Invoke-Programa 'powercfg.exe' @('/setacvalueindex', $r.plano, $r.sub, $r.conf, "$($r.antes)") | Out-Null

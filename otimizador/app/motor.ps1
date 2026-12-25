@@ -23,6 +23,10 @@ function Test-ItemApp($Item) {
 function Invoke-Analise {
     Write-Andamento 'Conhecendo o seu PC...'
     Initialize-Contexto
+    $script:Medidas = Get-Medidas
+    $script:Comparacao = @(Get-ComparacaoMedidas)
+    if ($script:Publicar) { foreach ($m in $script:Comparacao) { & $script:Publicar ([pscustomobject]@{ Id = $m.Id; Categoria = 'Medições'; Nome = $m.Nome; Porque = ''; Estado = 'medida'; Atual = $m.Texto; Dica = ''; Nivel = $m.Resultado; Link = ''; Demorado = $false; Definitivo = $false; Fase = ''; Nota = '' }) } }
+    Write-Andamento 'Montando a lista do que verificar no seu PC...'
     $script:Catalogo = @(Get-Catalogo)
     $n = 0
     $script:Resultados = @(foreach ($i in $script:Catalogo) {
@@ -34,12 +38,13 @@ function Invoke-Analise {
     Save-Relatorio
 }
 
-function Get-IdsAutomaticos([switch]$SemDemorados) {
-    @($script:Resultados | Where-Object { $_.Estado -eq 'pendente' -and $_.Nivel -eq 'auto' -and -not ($SemDemorados -and $_.Demorado) } | ForEach-Object Id)
+$script:Modos = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo') }
+function Get-IdsAutomaticos([string]$Modo = 'profissional', [switch]$SemDemorados) {
+    @($script:Resultados | Where-Object { $_.Estado -eq 'pendente' -and $_.Nivel -in $script:Modos[$Modo] -and -not ($SemDemorados -and $_.Demorado) } | ForEach-Object Id)
 }
 
 function Invoke-Otimizacao([string[]]$Ids) {
-    Start-Sessao (Get-Medidas)
+    Start-Sessao $script:Medidas
     $resumo = [pscustomobject]@{ Feitos = 0; Falhas = 0; Pulados = 0; Reiniciar = $false; Parado = $false; PontoRestauracao = '' }
     try {
         Write-Andamento 'Criando um ponto de restauração do Windows...'
@@ -107,11 +112,14 @@ small{opacity:.75;display:block}.ok,.feito{color:#1a8f55}.aviso,.pendente,.pulad
 <h1>Relatório do Thausem Otimizador</h1><p>$(& $h $script:PC.Nome), $(Get-Date -Format 'dd/MM/yyyy HH:mm')<br>$(& $h "$($script:PC.Modelo) | $($script:PC.Windows)")<br>$(& $h (Get-ResumoPC))</p>
 "@)
     if ($Resumo) { [void]$sb.Append("<p><b>$($Resumo.Feitos) correções feitas, $($Resumo.Falhas) falhas.</b> Ponto de restauração: $(& $h $Resumo.PontoRestauracao).</p>") }
+    [void]$sb.Append('<h2>Medições</h2><table>')
+    foreach ($m in $script:Comparacao) { [void]$sb.Append("<tr><td>$(& $h @{ melhor = 'Melhorou'; pior = 'Piorou'; neutro = '' }[$m.Resultado])</td><td><b>$(& $h $m.Nome)</b><br>$(& $h $m.Texto)</td></tr>") }
+    [void]$sb.Append('</table><p><small>Medido no começo desta análise. Compare depois de reiniciar e esperar uns 5 minutos; pequenas variações são normais.</small></p>')
     foreach ($g in $script:Resultados | Group-Object Categoria) {
         [void]$sb.Append("<h2>$(& $h $g.Name)</h2><table>")
         foreach ($r in $g.Group) {
             $c = if ($fase[$r.Fase]) { $r.Fase } else { $r.Estado }
-            $rot = if ($fase[$r.Fase]) { $fase[$r.Fase] } elseif ($r.Estado -eq 'pendente' -and $r.Nivel -eq 'opcional') { 'Opcional' } else { $nome[$r.Estado] }
+            $rot = if ($fase[$r.Fase]) { $fase[$r.Fase] } elseif ($r.Estado -eq 'pendente' -and $r.Nivel -ne 'auto') { @{ pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$r.Nivel] } else { $nome[$r.Estado] }
             $extra = (@($r.Nota, $r.Dica) | Where-Object { $_ }) -join ' '
             [void]$sb.Append("<tr><td class=`"$c`">$(& $h $rot)</td><td><b>$(& $h $r.Nome)</b><br>$(& $h $r.Atual)$(if ($extra) { "<br>$(& $h $extra)" })<small>$(& $h $r.Porque)</small></td></tr>")
         }

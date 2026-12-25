@@ -22,6 +22,19 @@
       <Setter Property="Background" Value="#2F7BEA"/><Setter Property="Foreground" Value="White"/><Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="FontSize" Value="16"/><Setter Property="Padding" Value="26,13"/>
     </Style>
+    <Style x:Key="Modo" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#E8EBF2"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="RadioButton">
+          <Border x:Name="b" Background="#1D212C" CornerRadius="6" Padding="14,8" BorderThickness="2" BorderBrush="#2A3040"><ContentPresenter/></Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#262B38"/></Trigger>
+            <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#2F7BEA"/><Setter TargetName="b" Property="Background" Value="#1B2A45"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#E8EBF2"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.4"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <DataTemplate x:Key="Linha">
       <Border BorderBrush="#2A3040" BorderThickness="0,1,0,0" Padding="4,11,8,11">
         <Grid>
@@ -39,10 +52,15 @@
                 <DataTrigger Binding="{Binding TemDica}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
               </Style.Triggers></Style></TextBlock.Style>
             </TextBlock>
-            <TextBlock Text="{Binding Porque}" TextWrapping="Wrap" Foreground="#A3ABBD" FontSize="13" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Porque}" TextWrapping="Wrap" Foreground="#A3ABBD" FontSize="13" Margin="0,2,0,0">
+              <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                <DataTrigger Binding="{Binding TemPorque}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+              </Style.Triggers></Style></TextBlock.Style>
+            </TextBlock>
           </StackPanel>
           <StackPanel Grid.Column="2" Margin="16,0,0,0" MinWidth="110">
             <TextBlock Text="{Binding Situacao}" Foreground="{Binding Cor}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+            <TextBlock Text="{Binding Categoria}" Foreground="#A3ABBD" FontSize="12" HorizontalAlignment="Right"/>
             <Button Content="Abrir" Tag="{Binding Link}" Padding="12,4" Margin="0,6,0,0" HorizontalAlignment="Right">
               <Button.Style><Style TargetType="Button" BasedOn="{StaticResource Botao}"><Style.Triggers>
                 <DataTrigger Binding="{Binding TemLink}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
@@ -68,6 +86,12 @@
       </StackPanel>
     </Grid>
     <StackPanel Grid.Row="1" Margin="0,16,0,8">
+      <StackPanel x:Name="Modos" Orientation="Horizontal" IsEnabled="False">
+        <RadioButton x:Name="ModoSeguro" GroupName="modo" Content="Seguro" Tag="seguro" Style="{StaticResource Modo}"/>
+        <RadioButton x:Name="ModoProfissional" GroupName="modo" Content="Profissional" Tag="profissional" IsChecked="True" Style="{StaticResource Modo}"/>
+        <RadioButton x:Name="ModoMaximo" GroupName="modo" Content="Máximo" Tag="maximo" Style="{StaticResource Modo}"/>
+      </StackPanel>
+      <TextBlock x:Name="ModoTexto" Foreground="#A3ABBD" TextWrapping="Wrap" Margin="0,8,0,12"/>
       <ProgressBar x:Name="Barra" Height="4" IsIndeterminate="True" Background="#262B38" Foreground="#2F7BEA" BorderThickness="0"/>
       <TextBlock x:Name="Andamento" Text="Abrindo..." Foreground="#A3ABBD" TextWrapping="Wrap" Margin="0,8,0,0"/>
     </StackPanel>
@@ -79,7 +103,7 @@
       <Button x:Name="Analisar" DockPanel.Dock="Right" Content="Analisar de novo" Style="{StaticResource Botao}" IsEnabled="False"/>
       <Button x:Name="Desfazer" DockPanel.Dock="Right" Content="Desfazer última otimização" Style="{StaticResource Botao}" IsEnabled="False"/>
       <TextBlock Foreground="#A3ABBD" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"
-                 Text="As configurações mudadas podem ser desfeitas. Limpezas e reparos, não."/>
+                 Text="As configurações mudadas podem ser desfeitas. Limpezas, reparos e apps removidos, não."/>
     </DockPanel>
   </Grid>
 </Window>

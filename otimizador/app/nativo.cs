@@ -21,6 +21,9 @@ namespace Otimizador
         public string Porque { get; set; }
         public string Link { get; set; }
         public string Grupo { get; set; }
+        public string Nivel { get; set; }
+        public bool Demorado { get; set; }
+        public bool TemPorque { get { return !String.IsNullOrEmpty(Porque); } }
         public bool TemLink { get { return !String.IsNullOrEmpty(Link); } }
         public bool TemDica { get { return !String.IsNullOrEmpty(_dica); } }
         public bool Marcado { get { return _marcado; } set { _marcado = value; Mudou("Marcado"); } }
@@ -214,6 +217,72 @@ namespace Otimizador
                 catch (Exception) { }
             }
             return total;
+        }
+    }
+
+    // Medições curtas, para comparar o mesmo PC antes e depois.
+    public static class Medidor
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sec, uint c, uint f, IntPtr t);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool ReadFile(IntPtr h, IntPtr b, uint n, out uint lidos, IntPtr o);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFilePointerEx(IntPtr h, long d, IntPtr novo, uint m);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr t, uint tipo, uint p);
+        [DllImport("kernel32.dll")] static extern bool VirtualFree(IntPtr a, UIntPtr t, uint tipo);
+
+        static double _lixo;
+        static double Conta() { double x = 1; for (int i = 1; i < 60000; i++) x += Math.Sqrt(i) / (x + 1); return x; }
+        static double Us(long ticks) { return ticks * 1000000.0 / System.Diagnostics.Stopwatch.Frequency; }
+        static double Mediana(List<double> l) { l.Sort(); return l[l.Count / 2]; }
+
+        // Tempo para fazer uma conta fixa logo depois de o processador ficar parado (microssegundos).
+        public static double RespostaCpu()
+        {
+            for (int i = 0; i < 50; i++) _lixo += Conta();
+            var l = new List<double>();
+            for (int i = 0; i < 40; i++)
+            {
+                System.Threading.Thread.Sleep(40);
+                long a = System.Diagnostics.Stopwatch.GetTimestamp(); _lixo += Conta();
+                l.Add(Us(System.Diagnostics.Stopwatch.GetTimestamp() - a));
+            }
+            return Mediana(l);
+        }
+        // Quanto tempo o Windows "roubou" de um programa que queria rodar sem parar (partes por mil).
+        public static double Interferencia(int ms)
+        {
+            long f = System.Diagnostics.Stopwatch.Frequency, ini = System.Diagnostics.Stopwatch.GetTimestamp(), fim = ini + f * ms / 1000, ant = ini, roubado = 0;
+            while (ant < fim)
+            {
+                long t = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (t - ant > f / 50000) roubado += t - ant;   // buracos maiores que 20 microssegundos
+                ant = t;
+            }
+            return 1000.0 * roubado / (ant - ini);
+        }
+        // Leitura aleatoria de 4 KB direto do disco, sem cache (microssegundos por leitura).
+        public static double Disco4K(string arquivo)
+        {
+            const int MB = 64;
+            var b = new byte[1 << 20]; var r = new Random(1);
+            using (var fs = new FileStream(arquivo, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.WriteThrough))
+                for (int i = 0; i < MB; i++) { r.NextBytes(b); fs.Write(b, 0, b.Length); }
+            IntPtr h = CreateFileW(arquivo, 0x80000000, 1, IntPtr.Zero, 3, 0x20000000 | 0x10000000, IntPtr.Zero);
+            if (h == (IntPtr)(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            IntPtr m = VirtualAlloc(IntPtr.Zero, (UIntPtr)4096, 0x3000, 4);
+            try
+            {
+                var l = new List<double>(); var tudo = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < 3000 && tudo.ElapsedMilliseconds < 2500; i++)
+                {
+                    uint n; long a = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (!SetFilePointerEx(h, 4096L * r.Next(MB * 256), IntPtr.Zero, 0) || !ReadFile(h, m, 4096, out n, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                    l.Add(Us(System.Diagnostics.Stopwatch.GetTimestamp() - a));
+                }
+                return Mediana(l);
+            }
+            finally { VirtualFree(m, UIntPtr.Zero, 0x8000); CloseHandle(h); File.Delete(arquivo); }
         }
     }
 }

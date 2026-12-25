@@ -21,6 +21,9 @@ Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management' 
 Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'DisableDeleteNotification' 1
 & sc.exe config SysMain start= disabled | Out-Null
 & sc.exe config UsoSvc start= disabled | Out-Null
+& sc.exe create NahimicService binPath= '"C:\Nahimic\NahimicSvc.exe"' start= auto | Out-Null
+Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl' 'Win32PrioritySeparation' 40
+Bruto 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' 'NtfsDisableLastAccessUpdate' ([int]::MinValue + 2)
 & powercfg.exe /setactive a1841308-3541-4fab-bc81-f71556f20b4a
 & bcdedit.exe /set '{current}' numproc 2 | Out-Null
 & bcdedit.exe /set '{current}' useplatformclock yes | Out-Null
@@ -41,6 +44,14 @@ function Fotografia {
         servicos = ($script:ServicosEssenciais | ForEach-Object { "$($_[0])=$(Get-InicioServico $_[0])" }) -join ','
         boot = ((& bcdedit.exe /enum '{current}') -match '^(numproc|useplatformclock)') -replace '\s+', ' ' -join ','
         tarefa = "$((Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag).State)"
+        servicos2 = (@($script:ServicosDispensaveis | ForEach-Object { $_[0] }) + 'NahimicService', 'Spooler', 'WSearch' | ForEach-Object { "$_=$(Get-InicioServico $_)" }) -join ','
+        tarefas = (@($script:TarefasDispensaveis | ForEach-Object { Get-ScheduledTask -TaskPath $_[0] -TaskName $_[1] -ErrorAction SilentlyContinue }) | ForEach-Object { "$($_.TaskName)=$($_.State -ne 'Disabled')" }) -join ','
+        planos = @((& powercfg.exe /list) -match 'Thausem').Count
+        rede = (@(Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -in $script:EconomiaPlaca) | ForEach-Object { "$($_.Name)/$($_.RegistryKeyword)=$($_.RegistryValue)" }) -join ','
+        defender = $(try { $p = Get-MpPreference -ErrorAction Stop; "$($p.ScanAvgCPULoadFactor)/$($p.EnableLowCpuPriority)" } catch { 'n/d' })
+        compressao = $(try { "$((Get-MMAgent).MemoryCompression)" } catch { 'n/d' })
+        hibernacao = Test-Path 'C:\hiberfil.sys'
+        soltos = ('HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl|Win32PrioritySeparation', 'HKLM\SYSTEM\CurrentControlSet\Control\FileSystem|NtfsDisableLastAccessUpdate' | ForEach-Object { $c, $n = $_ -split '\|'; "$n=$(Get-Reg $c $n)" }) -join ','
         tcp = "$((Get-NetTCPSetting -SettingName Internet).AutoTuningLevelLocal)"
         reg = ($script:Catalogo | Where-Object { $_.Dados -is [hashtable] -and $_.Dados.Valores } | ForEach-Object { $_.Dados.Valores } | ForEach-Object { "$($_[0])\$($_[1])=$(Get-Reg $_[0] $_[1])" }) -join "`n"
         dx = Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings'
@@ -62,17 +73,26 @@ $steam = "inicio:HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Startup
 $esperados = 'plano', 'modo', 'boot', 'servicos', 'pagefile', 'trim', 'defrag', 'gamemode', 'janela', 'entrega', 'tcp', 'tempwin', 'appsprop', $steam
 if ($script:PC.BitLocker -ne $false) { Write-Host "BitLocker: '$($script:PC.BitLocker)'"; Confirmar 'com BitLocker, inicialização vira aviso' ((Ver 'boot').Estado -eq 'aviso'); $esperados = $esperados | Where-Object { $_ -ne 'boot' } }
 foreach ($e in $esperados) { Confirmar "detecta $e" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'auto') }
+Confirmar 'medições completas' (@('processos', 'servicos', 'ramUsadaGB', 'cpu', 'interferencia', 'disco' | Where-Object { $null -eq $script:Medidas[$_] }).Count -eq 0)
+$script:Comparacao | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
+foreach ($e in 'planopro', 'throttling', 'mmcss', 'ultimoacesso', 'servinuteis', 'tarefas', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'pro') }
+Confirmar 'conserta tweak antigo do processador' ((Ver 'quantum').Estado -eq 'pendente')
+Confirmar 'modo seguro não inclui profissional' ('planopro' -notin (Get-IdsAutomaticos 'seguro'))
+Confirmar 'modo profissional não inclui máximo' ('svchost' -notin (Get-IdsAutomaticos 'profissional'))
+Confirmar 'nenhum modo desliga a integridade de memória' ('memint' -notin (Get-IdsAutomaticos 'maximo'))
 Confirmar 'Discord é opcional' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'opcional')
 Confirmar 'anticheat não é tocado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')
 $antes = Fotografia
 
 # ---------- Otimização ----------
 Write-Host '::group::Otimizacao'
-$ids = Get-IdsAutomaticos -SemDemorados
+$ids = Get-IdsAutomaticos 'maximo' -SemDemorados
 $resumo = Invoke-Otimizacao $ids
 Write-Host '::endgroup::'
 Write-Host ($resumo | Out-String)
 foreach ($i in $ids) { $r = Ver $i; Confirmar "aplica $i ($($r.Fase): $($r.Nota))" ($r.Fase -in 'feito', 'pulado' -and ($r.Fase -eq 'feito' -or $i -like 'hz:*')) }
+Write-Host (& powercfg.exe /list | Out-String)
+foreach ($a in $script:AjustesPlano) { try { $v = [Otimizador.Energia]::ValorNaTomada($script:PlanoThausem, $a[0], $a[1]); if ($v -ne $a[2]) { Confirmar "plano: $($a[1]) = $($a[2]) (veio $v)" $false } } catch { Write-Host "  plano: $($a[1]) não existe aqui" } }
 Confirmar 'Discord continua ligado' ((Ver ($steam -replace 'Steam$', 'Discord')).Estado -eq 'pendente')
 Confirmar 'preserva a outra opção do DirectX' ((Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -eq 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;')
 Confirmar 'temporário velho sumiu' (-not (Test-Path "$temp\velha\grande.bin"))
