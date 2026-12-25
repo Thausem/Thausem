@@ -4,7 +4,7 @@ function Show-Janela {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     $script:J = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\janela.xaml"))
     $script:C = @{}
-    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer', 'Modos', 'ModoTexto', 'ModoSeguro', 'ModoProfissional', 'ModoMaximo', 'Turbo', 'TurboTitulo', 'TurboTexto', 'TurboAuto', 'TurboCartao') { $script:C[$n] = $script:J.FindName($n) }
+    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer', 'Modos', 'ModoTexto', 'ModoSeguro', 'ModoProfissional', 'ModoMaximo', 'ModoExtremo', 'Turbo', 'TurboTitulo', 'TurboTexto', 'TurboAuto', 'TurboCartao') { $script:C[$n] = $script:J.FindName($n) }
 
     # Em telas pequenas, cabe acima da barra de tarefas.
     $area = [Windows.SystemParameters]::WorkArea
@@ -24,9 +24,9 @@ function Show-Janela {
         $t = New-Object Windows.Controls.TextBlock; $t.FontSize = 17; $t.FontWeight = 'SemiBold'; $t.Margin = '6,4,0,8'; $ex.Header = $t
         [void]$script:C.Grupos.Children.Add($ex); $script:Listas[$g] = $lista; $script:Expansores[$g] = $ex
     }
-    $script:Linhas = [ordered]@{}; $script:Modo = 'profissional'
-    foreach ($b in 'ModoSeguro', 'ModoProfissional', 'ModoMaximo') { $script:C[$b].Add_Checked({ Set-Modo $this.Tag }) }
-    Set-Modo 'profissional'
+    $script:Linhas = [ordered]@{}; $script:Modo = 'extremo'
+    foreach ($b in 'ModoSeguro', 'ModoProfissional', 'ModoMaximo', 'ModoExtremo') { $script:C[$b].Add_Checked({ Set-Modo $this.Tag }) }
+    Set-Modo 'extremo'
 
     # ---------- Processo de trabalho ----------
     $script:Ponte = [hashtable]::Synchronized(@{ Fila = (New-Object 'Collections.Concurrent.ConcurrentQueue[object]'); Parar = $false; Tela = $null; Pasta = $PSScriptRoot })
@@ -222,17 +222,18 @@ function Set-Linha($r) {
 
 function Set-Rotulo($l) {
     $l.Cor = if ($l.Grupo -in 'corrigir', 'fps') { '#7FB2FF' } else { '#A3ABBD' }
-    $l.Situacao = @{ auto = 'Corrigir'; pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$l.Nivel]
+    $l.Situacao = @{ auto = 'Corrigir'; pro = 'Profissional'; maximo = 'Máximo'; extremo = 'Extremo'; opcional = 'Opcional' }[$l.Nivel]
     if ($l.Demorado) { $l.Situacao += ' (demora)' }
 }
 
-$script:NiveisDoModo = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo') }
+$script:NiveisDoModo = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo'); extremo = @('auto', 'pro', 'maximo', 'extremo') }
 function Set-Modo([string]$Modo) {
     $script:Modo = $Modo
     $script:C.ModoTexto.Text = @{
         seguro = 'Só o que está errado ou desligado sem motivo. Serve para qualquer PC.'
-        profissional = 'O que um técnico faria: plano de energia próprio, gráficos do CS2 para FPS, serviços e tarefas de telemetria, placa de rede, apps de fábrica. Tem custos pequenos, descritos em cada item.'
+        profissional = 'O que um técnico faria: plano de energia próprio, serviços e tarefas de telemetria, placa de rede, apps de fábrica. Tem custos pequenos, descritos em cada item.'
         maximo = 'Abre mão de recursos do Windows (busca rápida, animações, avisos de apps fechados) para deixar tudo o mais leve possível. Leia a lista antes.'
+        extremo = 'O Windows no osso, só para jogar. Além do Máximo, tira a virtualização de segurança, serviços, apps e programas de início. O PC fica mais rápido e menos protegido; cada item diz o que você perde.'
     }[$Modo]
     # Repassa a lista na ordem original e remarca conforme o modo.
     foreach ($g in 'fps', 'corrigir', 'opcional') { $script:Listas[$g].Clear() }

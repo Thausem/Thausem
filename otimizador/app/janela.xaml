@@ -106,8 +106,9 @@
     <StackPanel Grid.Row="1" Margin="0,12,0,4">
       <StackPanel x:Name="Modos" Orientation="Horizontal" IsEnabled="False">
         <RadioButton x:Name="ModoSeguro" GroupName="modo" Content="Seguro" Tag="seguro" Style="{StaticResource Modo}"/>
-        <RadioButton x:Name="ModoProfissional" GroupName="modo" Content="Profissional" Tag="profissional" IsChecked="True" Style="{StaticResource Modo}"/>
+        <RadioButton x:Name="ModoProfissional" GroupName="modo" Content="Profissional" Tag="profissional" Style="{StaticResource Modo}"/>
         <RadioButton x:Name="ModoMaximo" GroupName="modo" Content="Máximo" Tag="maximo" Style="{StaticResource Modo}"/>
+        <RadioButton x:Name="ModoExtremo" GroupName="modo" Content="Extremo" Tag="extremo" IsChecked="True" Style="{StaticResource Modo}"/>
       </StackPanel>
       <TextBlock x:Name="ModoTexto" Foreground="#A3ABBD" TextWrapping="Wrap" Margin="0,8,0,12"/>
       <ProgressBar x:Name="Barra" Height="4" IsIndeterminate="True" Background="#262B38" Foreground="#2F7BEA" BorderThickness="0"/>

@@ -36,6 +36,7 @@ $busca = "$((Get-Service WSearch -ErrorAction SilentlyContinue).Status)"; Write-
 $plano = [Otimizador.Energia]::PlanoAtivo()
 $ruido = Start-Process "$pc\chrome.exe" -ArgumentList ($nucleos * 2) -PassThru
 $jogo = Start-Process "$pj\jogo.exe" -ArgumentList $nucleos, $conta -PassThru
+$ruido.PriorityClass = 'Normal'; $jogo.PriorityClass = 'Normal'   # em algumas máquinas do CI tudo nasce abaixo do normal
 Confirmar 'jogo de teste abriu' (Esperar { Test-Path $conta } 20); Start-Sleep 2
 $sem = Ritmo
 
@@ -43,6 +44,8 @@ $sem = Ritmo
 Set-TurboAutomatico $true
 Confirmar 'tarefa de início criada' ("$((Get-ScheduledTask 'Thausem Turbo').Principal.RunLevel)" -eq 'Highest')
 Confirmar 'liga sozinho ao ver o jogo' (Esperar { (Get-EstadoTurbo).Ligado } 60); Start-Sleep 3
+Add-Type -Namespace Tst -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out int p);'
+$fp = 0; [void][Tst.U]::GetWindowThreadProcessId([Tst.U]::GetForegroundWindow(), [ref]$fp); Write-Host "Janela ativa: $fp $((Get-Process -Id $fp -ErrorAction SilentlyContinue).Path). Jogo: $($jogo.Id) $((Get-Process -Id $jogo.Id).Path)"
 $e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
 Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo')
 Confirmar 'jogo com prioridade maior' ((Prioridade $jogo) -eq 'AboveNormal')

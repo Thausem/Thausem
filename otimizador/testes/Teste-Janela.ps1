@@ -37,9 +37,9 @@ $bt = Esperar { $x = Achar $janela 'AutomationIdProperty' 'Otimizar'; if ($x -an
 Write-Host "Depois da análise: $(Titulo) | $($bt.Current.Name)"; Foto '2-analisado'
 if ((Titulo) -notmatch 'para fazer') { throw 'Deveria haver ajustes para fazer' }
 function Modo([string]$Id) { (Achar $janela 'AutomationIdProperty' $Id).GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep 1; [int]([regex]::Match((Titulo), '\d+').Value) }
-$s = Modo 'ModoSeguro'; $m = Modo 'ModoMaximo'; Foto '2b-maximo'; $p = Modo 'ModoProfissional'
-Write-Host "Seguro $s, profissional $p, máximo $m"
-if (-not ($s -lt $p -and $p -lt $m)) { throw 'Os modos deveriam crescer' }
+$s = Modo 'ModoSeguro'; $m = Modo 'ModoMaximo'; Foto '2b-maximo'; $p = Modo 'ModoProfissional'; $x = Modo 'ModoExtremo'; Foto '2c-extremo'
+Write-Host "Seguro $s, profissional $p, máximo $m, extremo $x"
+if (-not ($s -lt $p -and $p -lt $m -and $m -lt $x)) { throw 'Os modos deveriam crescer' }
 Clicar $bt; Start-Sleep 2; Foto '3-otimizando'
 Esperar { (Titulo) -match 'correç(ão|ões) feita' } 400 'a otimização terminar' | Out-Null
 $t = Titulo; Write-Host "Depois de otimizar: $t"; Foto '4-pronto'

@@ -2,11 +2,11 @@
 #   sem parâmetros   abre a janela
 #   -Analisar        só mostra o diagnóstico, no terminal
 #   -Automatico      analisa e corrige tudo que é automático, sem perguntar
-#   -Modo            seguro, profissional (padrão) ou maximo
+#   -Modo            seguro, profissional, maximo ou extremo (padrão)
 #   -SemReparos      com -Automatico, pula as etapas demoradas (DISM, SFC, chkdsk)
 #   -Desfazer        desfaz a última otimização
 #   -Turbo           ligar, desligar, automatico (liga ao abrir um jogo) ou manual
-param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer, [ValidateSet('seguro', 'profissional', 'maximo')][string]$Modo = 'profissional', [ValidateSet('ligar', 'desligar', 'automatico', 'manual')][string]$Turbo)
+param([switch]$Analisar, [switch]$Automatico, [switch]$SemReparos, [switch]$Desfazer, [ValidateSet('seguro', 'profissional', 'maximo', 'extremo')][string]$Modo = 'extremo', [ValidateSet('ligar', 'desligar', 'automatico', 'manual')][string]$Turbo)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'

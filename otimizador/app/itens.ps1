@@ -2,6 +2,7 @@
 #   auto      já vem marcado: seguro para qualquer PC e reversível
 #   pro       ajuste de profissional, reversível, com um custo pequeno: marcado no modo Profissional
 #   maximo    troca um recurso ou conforto por leveza: marcado só no modo Máximo
+#   extremo   tira recursos e proteções que custam desempenho: marcado só no modo Extremo
 #   opcional  gosto pessoal ou risco que só você pode aceitar: nenhum modo marca
 #   aviso     o app não consegue (ou não deve) resolver sozinho: diz o que fazer
 # Verificar recebe o próprio item e devolve Res <estado> <texto>.
@@ -339,7 +340,7 @@ function Get-Catalogo {
     # =============== INICIALIZAÇÃO ===============
     foreach ($e in @(Get-Inicializacao | Group-Object { "$($_.Chave)|$($_.Valor)" } | ForEach-Object { $_.Group[0] })) {
         $texto = "$($e.Nome) $($e.Comando)"
-        $nivel = if ($e.Nome -match $script:InicioDispensavel) { 'auto' } else { 'opcional' }
+        $nivel = if ($e.Nome -match $script:InicioDispensavel) { 'auto' } else { 'extremo' }
         New-ItemApp @{ Id = "inicio:$($e.Chave)|$($e.Valor)"; Categoria = 'Inicialização'; Nivel = $nivel; Nome = "Abre com o Windows: $($e.Nome)"
             Dados = @{ E = $e; Fica = ($texto -match $script:InicioIntocavel) }
             Porque = $(if ($nivel -eq 'auto') { 'Não precisa abrir sozinho: funciona normal quando você abrir.' } else { 'Se você não usa logo que liga o PC, marque para não abrir sozinho. O programa continua instalado.' })
@@ -570,6 +571,9 @@ function Get-Catalogo {
             $t = "$($script:PC.Ram) GB $tipo, $($p.Count) pente(s) a $usa MT/s"; $d = @()
             if ($pode -gt $usa) { $d += "A memória aceita $pode MT/s: ligue o perfil XMP/EXPO (ou DOCP) na BIOS." }
             elseif (-not $script:PC.Portatil -and (($tipo -eq 'DDR4' -and $usa -le 2666) -or ($tipo -eq 'DDR5' -and $usa -le 4800))) { $d += 'Essa é a velocidade de fábrica. Veja na etiqueta do pente se ele é mais rápido e, se for, ligue o XMP/EXPO na BIOS.' }
+            if ($p.Count -eq 2 -and "$($p[0].BankLabel)" -match 'CHANNEL' -and $p[0].BankLabel -eq $p[1].BankLabel) { $d += 'Os dois pentes estão no mesmo canal: ponha no 2º e no 4º slot, contando a partir do processador.' }
+            $g = @($p | ForEach-Object { [math]::Round($_.Capacity / 1GB) } | Sort-Object -Descending)
+            if ($p.Count -eq 2 -and $g[0] -ne $g[1]) { $t += " ($($g[0]) + $($g[1]) GB: $(2 * $g[1]) GB em dois canais e $($g[0] - $g[1]) GB em um só)"; $m = 'Um par igual (2x8 ou 2x16 GB, 3200 ou 3600 no DDR4) deixaria toda a memória em dois canais.'; if ($d.Count) { $d += $m } }
             if ($p.Count -eq 1) { $d += 'Com um segundo pente igual a memória trabalha em dois canais.' }
             if ($d.Count) { Res 'aviso' $t ($d -join ' ') } else { Res 'ok' $t }
         }
@@ -677,7 +681,7 @@ function Get-Catalogo {
         }
     }
     New-ItemApp @{ Id = 'protecoes'; Categoria = 'Segurança'; Nome = 'Proteções do Windows 11'
-        Porque = 'Anticheats como Vanguard e FACEIT podem exigir Secure Boot, TPM ou integridade de memória, então nenhum modo do app desliga essas proteções.'
+        Porque = 'Anticheats como Vanguard e FACEIT podem exigir Secure Boot, TPM ou integridade de memória, por isso o app nunca mexe em Secure Boot nem TPM. A integridade de memória só sai no modo Extremo, e só se você não tiver o FACEIT.'
         Verificar = {
             $sb = $null; try { $sb = Confirm-SecureBootUEFI -ErrorAction Stop } catch { $sb = $false }
             $tpm = $false; try { $tpm = (Get-Tpm -ErrorAction Stop).TpmReady } catch { $tpm = $false }
@@ -690,5 +694,5 @@ function Get-Catalogo {
     }
 
     Get-CatalogoPro
-    Get-CatalogoFps
+    Get-CatalogoExtremo
 }

@@ -39,8 +39,8 @@ function Invoke-Analise {
 }
 
 $script:TextoFps = @{ alto = 'FPS: ganho alto'; medio = 'FPS: ganho médio'; estavel = 'FPS mais estável' }
-$script:Modos = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo') }
-function Get-IdsAutomaticos([string]$Modo = 'profissional', [switch]$SemDemorados) {
+$script:Modos = @{ seguro = @('auto'); profissional = @('auto', 'pro'); maximo = @('auto', 'pro', 'maximo'); extremo = @('auto', 'pro', 'maximo', 'extremo') }
+function Get-IdsAutomaticos([string]$Modo = 'extremo', [switch]$SemDemorados) {
     @($script:Resultados | Where-Object { $_.Estado -eq 'pendente' -and $_.Nivel -in $script:Modos[$Modo] -and -not ($SemDemorados -and $_.Demorado) } | ForEach-Object Id)
 }
 
@@ -120,7 +120,7 @@ small{opacity:.75;display:block}.ok,.feito{color:#1a8f55}.aviso,.pendente,.pulad
         [void]$sb.Append("<h2>$(& $h $g.Name)</h2><table>")
         foreach ($r in $g.Group) {
             $c = if ($fase[$r.Fase]) { $r.Fase } else { $r.Estado }
-            $rot = if ($fase[$r.Fase]) { $fase[$r.Fase] } elseif ($r.Estado -eq 'pendente' -and $r.Nivel -ne 'auto') { @{ pro = 'Profissional'; maximo = 'Máximo'; opcional = 'Opcional' }[$r.Nivel] } else { $nome[$r.Estado] }
+            $rot = if ($fase[$r.Fase]) { $fase[$r.Fase] } elseif ($r.Estado -eq 'pendente' -and $r.Nivel -ne 'auto') { @{ pro = 'Profissional'; maximo = 'Máximo'; extremo = 'Extremo'; opcional = 'Opcional' }[$r.Nivel] } else { $nome[$r.Estado] }
             $extra = (@($r.Nota, $r.Dica) | Where-Object { $_ }) -join ' '
             [void]$sb.Append("<tr><td class=`"$c`">$(& $h $rot)</td><td><b>$(& $h $r.Nome)</b>$(if ($r.Fps) { " ($(& $h $script:TextoFps[$r.Fps]))" })<br>$(& $h $r.Atual)$(if ($extra) { "<br>$(& $h $extra)" })<small>$(& $h $r.Porque)</small></td></tr>")
         }

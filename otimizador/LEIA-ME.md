@@ -33,28 +33,29 @@ O ganho aparece quando algo disputa o processador com o jogo (navegador aberto, 
 ## O boost fixo de FPS
 
 Fica valendo sempre, mesmo sem o Turbo. Na lista, vem primeiro, com o quanto cada ajuste pesa: **ganho alto**, **ganho médio** ou **mais estável**
-(menos travadinhas, com o FPS médio quase igual). Entram aqui a taxa do monitor, limites do processador, plano de energia, placa de vídeo certa
-e os gráficos do CS2: o app desliga a sincronização vertical e a oclusão de ambiente, põe sombreadores e partículas no mínimo e limita a suavização a 4x.
-Resolução, texturas e sombras ficam como estão. No League of Legends as opções ficam na conta da Riot, então o app mostra o que trocar no jogo.
+(menos travadinhas, com o FPS médio quase igual). Entram aqui a taxa do monitor, limites do processador, plano de energia, virtualização de segurança e serviços.
+O app não abre nem muda nenhum arquivo ou configuração dos jogos.
 
-A **Integridade de memória** aparece como opcional: desligar pode render alguns FPS, mas reduz a segurança e o FACEIT pode exigir ligada.
-
-## Os três modos da otimização
+## Os quatro modos da otimização
 
 | Modo | O que inclui | Custo |
 |---|---|---|
 | **Seguro** | só o que está errado ou desligado sem motivo | nenhum |
-| **Profissional** (padrão) | tudo do Seguro, mais plano de energia próprio, serviços e tarefas de telemetria, agendador, rede, apps de fábrica | pequeno: um pouco mais de energia, alguns apps da Microsoft a menos |
+| **Profissional** | tudo do Seguro, mais plano de energia próprio, serviços e tarefas de telemetria, agendador, rede, apps de fábrica | pequeno: um pouco mais de energia, alguns apps da Microsoft a menos |
 | **Máximo** | tudo do Profissional, mais busca indexada, animações, avisos de apps fechados e impressão (se não houver impressora) | você perde esses recursos |
+| **Extremo** (padrão) | tudo do Máximo, mais virtualização de segurança e plataforma de máquina virtual desligadas, cerca de 30 serviços a menos, jogos fora do antivírus, Copilot e mais apps removidos, nenhum programa abrindo com o Windows | menos proteção e menos recursos; cada item diz o que você perde |
 
-Nenhum modo marca itens **opcionais**: são gosto pessoal ou um risco que só você pode aceitar, como a integridade de memória.
+Nenhum modo marca itens **opcionais**: são gosto pessoal ou não compensam, como desligar as proteções Spectre/Meltdown, que em Ryzen recente quase não mudam os jogos.
+
+O Extremo respeita o que o seu PC usa: Bluetooth, leitor de digital, impressora e pastas compartilhadas só são desligados se não existirem aqui.
+Se você tem o **FACEIT**, a virtualização de segurança não vem marcada, porque ele a exige de parte dos jogadores.
 
 ## O que ele analisa
 
 - **Processador e núcleo:** plano e modo de energia, velocidade mínima e máxima, núcleos dormindo, turbo, limitação por programa, prioridade de jogos, divisão entre programas, limites no boot, integridade de memória.
 - **Memória e disco:** memória virtual, compressão, agrupamento de serviços, TRIM, datas de acesso, hibernação, otimização semanal.
 - **Serviços e tarefas:** serviços essenciais desligados, serviços dispensáveis, serviços de outros programas, telemetria, Recall, peso do antivírus, impressão, indexação.
-- **Jogos e tela:** Hz do monitor (com confirmação de 20 s), Modo de Jogo, jogos em janela, HAGS, interrupções da placa, GPU certa para cada jogo, Resizable BAR, slot, driver, MPO, gravação, mouse.
+- **Jogos e tela:** Hz do monitor (com confirmação de 20 s), Modo de Jogo, jogos em janela, HAGS, interrupções da placa, Resizable BAR e Smart Access Memory, slot, driver, MPO, gravação, mouse.
 - **Inicialização:** cada programa que abre com o Windows, inicialização rápida, reinício pendente.
 - **Rede:** economia da placa, limite durante áudio, ajuste automático, Nagle, cabo, estabilidade até o roteador, DNS.
 - **Limpeza, apps de fábrica e reparos:** temporários, instaladores antigos, apps que vêm com o Windows, DISM, SFC, erros no disco.
@@ -76,7 +77,8 @@ e o app mostra também quando algo **piorou**. Ele não mede FPS: para isso, use
 
 ## O que ele não faz, de propósito
 
-- **Não desliga** Defender, firewall, Windows Update, UAC nem as correções do processador (Spectre/Meltdown).
+- **Não desliga** Defender, firewall, Windows Update nem UAC, e não mexe em Secure Boot nem TPM (Vanguard e FACEIT exigem).
+- **Não muda nada nos jogos.**
 - **Não desliga o SysMain** nem "limpa a RAM": memória livre não acelera nada, e o Windows a usa para abrir programas mais rápido.
 - **Não força temporizadores** (`useplatformclock`, `disabledynamictick`): em processadores atuais costumam piorar. Se achar, desfaz.
 - **Não limpa o registro** nem o cache de shaders (isso causa travadinhas nos jogos).
@@ -86,7 +88,7 @@ e o app mostra também quando algo **piorou**. Ele não mede FPS: para isso, use
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Analisar                    # só o diagnóstico
-powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Automatico -Modo maximo     # seguro, profissional (padrão) ou maximo
+powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Automatico -Modo extremo    # seguro, profissional, maximo ou extremo (padrão)
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Desfazer                    # volta a última otimização
 powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Turbo ligar                 # ligar, desligar, automatico ou manual
 ```
@@ -95,6 +97,6 @@ powershell -ExecutionPolicy Bypass -File app\Otimizador.ps1 -Turbo ligar        
 
 ## Para quem for mexer no código
 
-`app/itens.ps1` e `app/itens-pro.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
+`app/itens.ps1`, `app/itens-pro.ps1` e `app/itens-extremo.ps1` são o catálogo (um bloco por item), `nucleo.ps1` faz as mudanças reversíveis, `medidas.ps1` mede,
 `motor.ps1` coordena, `turbo.cs` é o Turbo (processo separado) e `janela.ps1`/`janela.xaml` são a interface. Os `.ps1` precisam ser UTF-8 **com BOM**: sem ele o PowerShell 5.1 estraga os acentos.
 Os testes em `testes/` estragam o Windows de propósito e só rodam no CI.

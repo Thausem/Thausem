@@ -38,15 +38,10 @@ foreach ($f in "$temp\velha\grande.bin", "$canario\importante.bin") { $s = [IO.F
 $velho = (Get-Date).AddDays(-40)
 foreach ($f in "$temp\velha\grande.bin", "$canario\importante.bin", "$temp\velha", $canario) { $i = Get-Item $f; $i.CreationTime = $velho; $i.LastWriteTime = $velho }
 
-# CS2 de mentira, com gráficos pesados. A opção já no mínimo e as sombras não podem mudar.
-$cs2 = 'C:\SteamTeste\userdata\123\730\local\cfg\cs2_video.txt'; New-Item -ItemType Directory (Split-Path $cs2) -Force | Out-Null
+# Steam de mentira, para a pasta de jogos sair do antivírus.
+New-Item -ItemType Directory 'C:\SteamTeste\steamapps\common\Jogo' -Force | Out-Null
 Bruto 'HKLM\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath' 'C:\SteamTeste' 'String'
-[IO.File]::WriteAllText($cs2, "`"video.cfg`"`r`n{`r`n`t`"Version`"`t`t`"16`"`r`n`t`"setting.mat_vsync`"`t`t`"1`"`r`n`t`"setting.shaderquality`"`t`t`"1`"`r`n`t`"setting.videocfg_particle_detail`"`t`t`"3`"`r`n`t`"setting.videocfg_ao_detail`"`t`t`"0`"`r`n`t`"setting.msaa_samples`"`t`t`"8`"`r`n`t`"setting.videocfg_shadow_quality`"`t`t`"2`"`r`n}`r`n")
-$cs2Antes = [IO.File]::ReadAllText($cs2)
-# LoL de mentira: só pode virar aviso.
-$rm = "$env:ProgramData\Riot Games\Metadata\league_of_legends.live"; New-Item -ItemType Directory $rm, 'C:\LolTeste\Config' -Force | Out-Null
-[IO.File]::WriteAllText("$rm\league_of_legends.live.product_settings.yaml", 'product_install_full_path: "C:/LolTeste"')
-[IO.File]::WriteAllText('C:\LolTeste\Config\game.cfg', "[General]`r`nWaitForVerticalSync=1`r`n[Performance]`r`nShadowQuality=4`r`nEffectsQuality=1`r`n")
+$nosJogos = 'C:\SteamTeste\steamapps\common\Jogo\video.cfg'; [IO.File]::WriteAllText($nosJogos, 'nao mexa')
 
 function Fotografia {
     [ordered]@{
@@ -54,7 +49,9 @@ function Fotografia {
         servicos = ($script:ServicosEssenciais | ForEach-Object { "$($_[0])=$(Get-InicioServico $_[0])" }) -join ','
         boot = ((& bcdedit.exe /enum '{current}') -match '^(numproc|useplatformclock)') -replace '\s+', ' ' -join ','
         tarefa = "$((Get-ScheduledTask -TaskPath '\Microsoft\Windows\Defrag\' -TaskName ScheduledDefrag).State)"
-        servicos2 = (@($script:ServicosDispensaveis | ForEach-Object { $_[0] }) + 'NahimicService', 'Spooler', 'WSearch' | ForEach-Object { "$_=$(Get-InicioServico $_)" }) -join ','
+        recursos = (@(Get-RecursosVirtuais) | ForEach-Object FeatureName) -join ','
+        exclusoes = $(try { @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Sort-Object) -join ',' } catch { 'n/d' })
+        servicos2 = (@($script:ServicosDispensaveis | ForEach-Object { $_[0] }) + @($script:ServicosExtremo | ForEach-Object { $_[0] }) + 'NahimicService', 'Spooler', 'WSearch' | ForEach-Object { "$_=$(Get-InicioServico $_)" }) -join ','
         tarefas = (@($script:TarefasDispensaveis | ForEach-Object { Get-ScheduledTask -TaskPath $_[0] -TaskName $_[1] -ErrorAction SilentlyContinue }) | ForEach-Object { "$($_.TaskName)=$($_.State -ne 'Disabled')" }) -join ','
         planos = @((& powercfg.exe /list) -match 'Thausem').Count
         rede = (@(Get-NetAdapter -Physical | Get-NetAdapterAdvancedProperty -ErrorAction SilentlyContinue | Where-Object RegistryKeyword -in $script:EconomiaPlaca) | ForEach-Object { "$($_.Name)/$($_.RegistryKeyword)=$($_.RegistryValue)" }) -join ','
@@ -86,19 +83,19 @@ foreach ($e in $esperados) { Confirmar "detecta $e" ((Ver $e).Estado -eq 'penden
 Confirmar 'medições completas' (@('processos', 'servicos', 'ramUsadaGB', 'cpu', 'interferencia', 'disco' | Where-Object { $null -eq $script:Medidas[$_] }).Count -eq 0)
 $script:Comparacao | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
 foreach ($e in 'planopro', 'throttling', 'mmcss', 'ultimoacesso', 'servinuteis', 'servico:NahimicService', 'telemetria', 'limiterede', 'interface', 'aderencia') { Confirmar "detecta $e como profissional" ((Ver $e).Estado -eq 'pendente' -and (Ver $e).Nivel -eq 'pro') }
-Confirmar 'detecta gráficos do CS2' ((Ver 'cs2video').Estado -eq 'pendente' -and (Ver 'cs2video').Atual -notmatch 'oclus' -and (Ver 'cs2video').Fps -eq 'alto')
-Confirmar 'LoL vira passo a passo' ((Ver 'lolvideo').Estado -eq 'aviso' -and (Ver 'lolvideo').Dica -match 'Sombras.*vertical' -and (Ver 'lolvideo').Dica -notmatch 'efeitos')
 Confirmar 'conserta tweak antigo do processador' ((Ver 'quantum').Estado -eq 'pendente')
 Confirmar 'modo seguro não inclui profissional' ('planopro' -notin (Get-IdsAutomaticos 'seguro'))
 Confirmar 'modo profissional não inclui máximo' ('svchost' -notin (Get-IdsAutomaticos 'profissional'))
-Confirmar 'nenhum modo desliga a integridade de memória' ('memint' -notin (Get-IdsAutomaticos 'maximo'))
-Confirmar 'Discord é opcional' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'opcional')
+Confirmar 'só o Extremo tira proteções' (-not @(Get-IdsAutomaticos 'maximo' | Where-Object { $_ -in 'memint', 'virtual', 'defenderjogos', 'servextremo' }).Count)
+Confirmar 'detecta serviços do Extremo' ((Ver 'servextremo').Estado -eq 'pendente' -and (Ver 'servextremo').Nivel -eq 'extremo')
+Confirmar 'Spectre nunca vem marcado' ('spectre' -notin (Get-IdsAutomaticos 'extremo'))
+Confirmar 'Discord só sai no Extremo' ((Ver ($steam -replace 'Steam$', 'Discord')).Nivel -eq 'extremo')
 Confirmar 'anticheat não é tocado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')
 $antes = Fotografia
 
 # ---------- Otimização ----------
 Write-Host '::group::Otimizacao'
-$ids = Get-IdsAutomaticos 'maximo' -SemDemorados
+$ids = Get-IdsAutomaticos 'extremo' -SemDemorados
 $resumo = Invoke-Otimizacao $ids
 Write-Host '::endgroup::'
 Write-Host ($resumo | Out-String)
@@ -106,10 +103,10 @@ foreach ($i in $ids) { $r = Ver $i; Confirmar "aplica $i ($($r.Fase): $($r.Nota)
 Write-Host (& powercfg.exe /list | Out-String)
 Write-Host 'Antes e depois, sem reiniciar:'; $script:Medidas = Get-Medidas; Get-ComparacaoMedidas | ForEach-Object { Write-Host "  $($_.Nome): $($_.Texto)" }
 foreach ($a in $script:AjustesPlano) { try { $v = [Otimizador.Energia]::ValorNaTomada($script:PlanoThausem, $a[0], $a[1]); if ($v -ne $a[2]) { Confirmar "plano: $($a[1]) = $($a[2]) (veio $v)" $false } } catch { Write-Host "  plano: $($a[1]) não existe aqui" } }
-Confirmar 'Discord continua ligado' ((Ver ($steam -replace 'Steam$', 'Discord')).Estado -eq 'pendente')
+Confirmar 'Vanguard continua ligado' ((Ver 'inicio:HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|Riot Vanguard').Estado -eq 'ok')
+Confirmar 'rede, som e vídeo intactos' (-not @('Dhcp', 'Dnscache', 'NlaSvc', 'nsi', 'Audiosrv', 'AudioEndpointBuilder', 'BFE', 'mpssvc', 'WinDefend', 'RpcSs', 'ProfSvc', 'wuauserv' | Where-Object { (Get-InicioServico $_) -eq 4 }).Count)
 Confirmar 'preserva a outra opção do DirectX' ((Get-Reg 'HKCU\Software\Microsoft\DirectX\UserGpuPreferences' 'DirectXUserGlobalSettings') -eq 'VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;')
-$esperado = $cs2Antes -replace '(mat_vsync"\s+")1', '${1}0' -replace '(shaderquality"\s+")1', '${1}0' -replace '(particle_detail"\s+")3', '${1}0' -replace '(samples"\s+")8', '${1}4'
-Confirmar 'CS2: muda só o que pesa' ([IO.File]::ReadAllText($cs2) -ceq $esperado)
+Confirmar 'nada muda dentro dos jogos' ([IO.File]::ReadAllText($nosJogos) -eq 'nao mexa')
 Confirmar 'temporário velho sumiu' (-not (Test-Path "$temp\velha\grande.bin"))
 Confirmar 'temporário novo ficou' (Test-Path "$temp\novo-otm.txt")
 Confirmar 'não seguiu o atalho de pasta' (Test-Path "$canario\importante.bin")
@@ -123,7 +120,6 @@ $u = Undo-Sessao $s[0]
 Write-Host "Desfeitos: $($u.Desfeitos). Mantidos: $($u.Mantidos -join ' | '). Falhas: $($u.Falhas -join ' | ')"
 Confirmar 'desfazer sem falhas' ($u.Falhas.Count -eq 0)
 Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and (Get-Reg 'HKCU\Software\Microsoft\GameBar' 'AutoGameModeEnabled') -eq 7)
-Confirmar 'CS2 voltou ao que era' ([IO.File]::ReadAllText($cs2) -ceq $cs2Antes)
 Confirmar 'nada mais para desfazer' (@(Get-Sessoes -ParaDesfazer).Count -eq 0)
 $depois = Fotografia
 # O BITS alterna sozinho entre 2 e 3 conforme há downloads pendentes; o app só mexe nele se estiver em 4.

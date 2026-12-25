@@ -34,6 +34,7 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Janela.ps1
       - name: Turbo (jogo falso contra navegador pesado)
         if: matrix.teste == 'turbo'
+        timeout-minutes: 10
         run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Turbo.ps1
       - name: Reparos demorados pelo terminal
         if: matrix.teste == 'reparos'

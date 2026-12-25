@@ -31,7 +31,9 @@ $script:TarefasDispensaveis = @(
     @('\Microsoft\Windows\Application Experience\', 'MareBackup'), @('\Microsoft\Windows\Autochk\', 'Proxy'),
     @('\Microsoft\Windows\Customer Experience Improvement Program\', '*'), @('\Microsoft\Windows\DiskDiagnostic\', 'Microsoft-Windows-DiskDiagnosticDataCollector'),
     @('\Microsoft\Windows\Feedback\Siuf\', '*'), @('\Microsoft\Windows\Windows Error Reporting\', 'QueueReporting'), @('\Microsoft\Windows\Maps\', '*'),
-    @('\', 'NvTmRep*'), @('\', 'NvTmMon*'), @('\Microsoft\Office\', 'OfficeTelemetry*')
+    @('\', 'NvTmRep*'), @('\', 'NvTmMon*'), @('\Microsoft\Office\', 'OfficeTelemetry*'), @('\', 'StartAUEP*'), @('\', 'AUEP*'),
+    @('\Microsoft\Windows\Application Experience\', 'PcaPatchDbTask'), @('\Microsoft\Windows\Device Information\', '*'), @('\Microsoft\Windows\PI\', 'Sqm-Tasks'), @('\Microsoft\Windows\Power Efficiency Diagnostics\', 'AnalyzeSystem'),
+    @('\Microsoft\Windows\NetTrace\', 'GatherNetworkInfo'), @('\Microsoft\Windows\Shell\', 'FamilySafety*'), @('\Microsoft\Windows\Flighting\FeatureConfig\', 'UsageData*'), @('\Microsoft\Windows\Location\', '*')
 )
 function Get-TarefasDispensaveis {
     foreach ($t in $script:TarefasDispensaveis) { Get-ScheduledTask -TaskPath $t[0] -TaskName $t[1] -ErrorAction SilentlyContinue | Where-Object State -ne 'Disabled' }
@@ -59,23 +61,10 @@ $script:AppsDeFabrica = @(
     @('Microsoft.WindowsMaps', 'Mapas', 'pro'), @('Microsoft.People', 'Pessoas', 'pro'), @('Microsoft.MixedReality.Portal', 'Realidade Misturada', 'pro'), @('Microsoft.Microsoft3DViewer', 'Visualizador 3D', 'pro'),
     @('Microsoft.SkypeApp', 'Skype', 'pro'), @('Microsoft.PowerAutomateDesktop', 'Power Automate', 'pro'), @('Microsoft.Windows.DevHome', 'Dev Home', 'pro'), @('Microsoft.MicrosoftOfficeHub', 'Propaganda do Microsoft 365', 'pro'),
     @('Microsoft.549981C3F5F10', 'Cortana', 'pro'), @('*LinkedIn*', 'LinkedIn', 'pro'), @('king.com.*', 'Candy Crush e afins', 'pro'), @('*Facebook*', 'Facebook', 'pro'), @('*TikTok*', 'TikTok', 'pro'), @('*Disney*', 'Disney+', 'pro'),
-    @('Clipchamp.Clipchamp', 'Clipchamp', 'opcional'), @('Microsoft.OutlookForWindows', 'Outlook (novo)', 'opcional'), @('MSTeams', 'Teams', 'opcional'), @('Microsoft.Todos', 'To Do', 'opcional'),
-    @('Microsoft.MicrosoftSolitaireCollection', 'Paciência', 'opcional'), @('Microsoft.BingWeather', 'Clima', 'opcional'), @('Microsoft.Copilot', 'Copilot', 'opcional'), @('MicrosoftCorporationII.QuickAssist', 'Assistência Rápida', 'opcional'),
+    @('Clipchamp.Clipchamp', 'Clipchamp', 'opcional'), @('Microsoft.OutlookForWindows', 'Outlook (novo)', 'opcional'), @('MSTeams', 'Teams', 'opcional'), @('Microsoft.Todos', 'To Do', 'extremo'),
+    @('Microsoft.MicrosoftSolitaireCollection', 'Paciência', 'extremo'), @('Microsoft.BingWeather', 'Clima', 'extremo'), @('Microsoft.Copilot', 'Copilot', 'extremo'), @('MicrosoftCorporationII.QuickAssist', 'Assistência Rápida', 'extremo'),
     @('Microsoft.YourPhone', 'Vincular ao Celular', 'opcional'), @('*Instagram*', 'Instagram', 'opcional'), @('*AmazonPrimeVideo*', 'Prime Video', 'opcional')
 )
-
-function Get-JogosInstalados {
-    $steam = Get-Reg 'HKLM\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath'
-    if ($steam -and (Test-Path -LiteralPath "$steam\steamapps\libraryfolders.vdf")) {
-        foreach ($m in [regex]::Matches([IO.File]::ReadAllText("$steam\steamapps\libraryfolders.vdf"), '"path"\s+"([^"]+)"')) {
-            "$($m.Groups[1].Value -replace '\\\\', '\')\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"
-        }
-    }
-    foreach ($k in @('league_of_legends.live', 'Game\League of Legends.exe'), @('valorant.live', 'ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe')) {
-        $y = "$env:ProgramData\Riot Games\Metadata\$($k[0])\$($k[0]).product_settings.yaml"
-        if ((Test-Path -LiteralPath $y) -and [IO.File]::ReadAllText($y) -match 'product_install_full_path:\s*"?([^"\r\n]+)') { "$($Matches[1] -replace '/', '\')\$($k[1])" }
-    }
-}
 
 $script:EconomiaPlaca = '*EEE', 'EEELinkAdvertisement', 'AdvancedEEE', 'EnableGreenEthernet', 'GreenEthernet', 'GigaLite', 'PowerSavingMode', 'EnablePowerManagement', 'ULPMode', 'ReduceSpeedOnPowerDown', 'AutoPowerSaveModeEnabled', 'EnableConnectedPowerGating', 'EnableDynamicPowerGating', 'EnableSavePowerNow', '*SelectiveSuspend'
 function Get-EconomiaPlaca {
@@ -112,19 +101,6 @@ function Get-CatalogoPro {
         Dados = @{ C = 'HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl' }
         Verificar = { param($i) $v = Get-Reg $i.Dados.C 'Win32PrioritySeparation'; if ($null -eq $v -or $v -in 2, 38) { Res 'ok' 'Favorece a janela em uso' } else { Res 'pendente' "Alterada (valor $v)" } }
         Aplicar = { param($i) Set-Reg $i.Dados.C 'Win32PrioritySeparation' 2 }
-    }
-    New-ItemApp @{ Id = 'memint'; Categoria = 'Processador e núcleo'; Nivel = 'opcional'; Reinicia = $true; Nome = 'Integridade de memória'
-        Porque = 'Desligar é sugestão da própria Microsoft para jogos; em testes o ganho fica perto de 3%. Em troca, o PC fica mais exposto a vírus que atacam drivers. O FACEIT pode exigir ligada.'
-        Dados = @{ C = 'HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' }
-        Verificar = {
-            param($i)
-            $dg = Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction SilentlyContinue
-            if (-not ($dg -and 2 -in @($dg.SecurityServicesRunning)) -or (Get-Reg $i.Dados.C 'Enabled') -eq 0) { return Res 'ok' 'Desligada' }
-            if ((Get-Reg $i.Dados.C 'Locked') -eq 1) { return Res 'na' 'Travada pela BIOS ou pela empresa' }
-            $ac = @(Get-Service -Name 'FACEIT*', 'vgc' -ErrorAction SilentlyContinue)
-            Res 'pendente' 'Ligada' $(if ($ac.Count) { 'Encontrei o FACEIT ou o Vanguard neste PC. Se o jogo reclamar, use Desfazer.' })
-        }
-        Aplicar = { param($i) Set-Reg $i.Dados.C 'Enabled' 0 }
     }
 
     # =============== MEMÓRIA E DISCO ===============
@@ -238,11 +214,6 @@ function Get-CatalogoPro {
                 if ((Get-Reg $c 'MSISupported') -eq 0) { Set-Reg $c 'MSISupported' 1 }
             }
         }
-    }
-    $jogos = @(Get-JogosInstalados | Where-Object { Test-Path -LiteralPath $_ })
-    if (@($script:PC.Placas).Count -ge 2 -and $jogos.Count) {
-        New-ItemReg 'gpujogos' 'Jogos e tela' 'pro' 'Jogos na placa de vídeo mais forte' "Este PC tem mais de uma placa de vídeo. Garante a mais forte em: $(($jogos | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) }) -join ', ')." 'Garantido' 'O Windows escolhe' @(
-            $jogos | ForEach-Object { , @('HKCU\Software\Microsoft\DirectX\UserGpuPreferences', $_, 'GpuPreference=2;', 'String', '') }) $false
     }
     New-ItemReg 'mpo' 'Jogos e tela' 'opcional' 'Sobreposição de planos (MPO)' 'Só marque se a tela pisca ou o vídeo engasga ao lado do jogo, comum com dois monitores de Hz diferentes. Sem o problema, deixe como está.' 'Desligada' 'Ligada (normal)' @(, @('HKLM\SOFTWARE\Microsoft\Windows\Dwm', 'OverlayTestMode', 5, 'DWord', 0))
 
