@@ -16,6 +16,9 @@ enum Nivel { Auto, Pro, Maximo, Extremo, Opcional, Aviso }
 enum Fase { Nada, Fazendo, Feito, Falhou, Pulado }
 enum Fps { Nada, Alto, Medio, Estavel }
 enum Tendencia { Igual, Melhor, Pior }
+// Quando o ajuste é feito. O Windows recusa reparos depois que um recurso dele é desligado, por isso existe o Depois.
+//   AoLado    demora e não muda configuração: roda junto com os outros
+enum Vez { Normal, AoLado, Depois, Fim }
 enum Grupo { Fazendo, Falhou, Feito, Fps, Corrigir, Medidas, Voce, Opcional, Certo, Na }
 
 sealed class Resposta
@@ -40,6 +43,7 @@ sealed class Item : INotifyPropertyChanged
     public string Porque { get; set; }
     public Nivel Nivel = Nivel.Aviso;
     public Fps Fps;
+    public Vez Vez;
     public bool Reinicia, Demorado, Definitivo;   // Definitivo = o Desfazer não traz de volta
     public Valor[] Valores = new Valor[0];
     public Func<Resposta> Verificar;

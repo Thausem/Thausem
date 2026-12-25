@@ -40,9 +40,12 @@ static class Motor
         using var prontas = new ManualResetEvent(false);
         void Concluir(Item i, Resposta r, long ms)
         {
-            int faltam; lock (abertos) { if (!abertos.Remove(i)) return; faltam = abertos.Count; }
-            i.Receber(r); i.Ms = ms; Publicar(i); Andar(total - faltam, total); Ctx.Avisar($"Verificando o Windows: {total - faltam} de {total} pontos");
-            if (faltam == 0) prontas.Set();
+            lock (abertos)
+            {
+                if (!abertos.Remove(i)) return;
+                i.Receber(r); i.Ms = ms; Publicar(i); int n = total - abertos.Count; Andar(n, total); Ctx.Avisar($"Verificando o Windows: {n} de {total} pontos");
+                if (n == total) prontas.Set();
+            }
         }
         for (int n = 0; n < 8; n++)
             new Thread(() => { while (fila.TryDequeue(out var i)) { var t = Stopwatch.StartNew(); var r = Verificar(i); try { Concluir(i, r, t.ElapsedMilliseconds); } catch (ObjectDisposedException) { return; } } }) { IsBackground = true }.Start();
@@ -62,7 +65,7 @@ static class Motor
 
     public static Resumo Otimizar(HashSet<string> ids)
     {
-        var x = new Resumo(); var fila = Itens.Where(i => ids.Contains(i.Id) && i.Aplicar != null && i.Estado == Estado.Pendente).ToList();
+        var x = new Resumo(); var todos = Itens.Where(i => ids.Contains(i.Id) && i.Aplicar != null && i.Estado == Estado.Pendente).ToList(); int comecei = 0, acabei = 0;
         Historico.Iniciar(Ctx.Pc.Windows, Medidas.Atual);
         try
         {
@@ -70,33 +73,45 @@ static class Motor
             var relogio = Stopwatch.StartNew();
             try { PontoDeRestauracao(); } catch (Exception e) { x.Ponto = $"não foi possível criar ({e.Message})"; Ctx.Avisar("Sem ponto de restauração; sigo com o histórico do app, que também desfaz."); }
             x.MsPonto = relogio.ElapsedMilliseconds;
-            for (int n = 0; n < fila.Count; n++)
-            {
-                var i = fila[n]; if (Parar()) { x.Parado = true; break; }
-                Andar(n, fila.Count); Ctx.Avisar($"{n + 1} de {fila.Count}: {i.Nome}");
-                i.Fase = Fase.Fazendo; Publicar(i);
-                bool tela = i.Id.StartsWith("hz:");
-                if (tela && ConfirmarTela == null) { i.Nota = "Precisa de alguém olhando a tela. Faça pela janela do app."; Fechar(Fase.Pulado); continue; }
-                Historico.Item = i.Id; i.Nota = ""; var fase = Fase.Feito; relogio.Restart();
-                try
-                {
-                    i.Aplicar(i);
-                    if (tela && !ConfirmarTela()) { Historico.DesfazerAtual(); fase = Fase.Pulado; i.Nota = "Você não confirmou a imagem, então voltei à taxa anterior."; }
-                }
-                catch (Exception e) { fase = Fase.Falhou; i.Nota = e.Message; }
-                Ctx.Coleta = new Coleta(); i.Receber(Verificar(i)); i.MsAplicar = relogio.ElapsedMilliseconds;
-                // Só digo "feito" se a verificação nova confirmar.
-                if (fase == Fase.Feito && i.Estado is Estado.Pendente or Estado.Erro)
-                    if (i.Categoria == "Limpeza") i.Nota += " O resto está em uso."; else { fase = Fase.Falhou; i.Nota = "O Windows não aceitou a mudança."; }
-                if (fase == Fase.Feito && i.Reinicia) { x.Reiniciar = true; i.Nota = (i.Nota + " Vale depois de reiniciar.").Trim(); }
-                Fechar(fase);
-
-                void Fechar(Fase f) { i.Fase = f; if (f == Fase.Feito) x.Feitos++; else if (f == Fase.Falhou) x.Falhas++; else x.Pulados++; Publicar(i); }
-            }
+            var aoLado = new Thread(() => Fila(Vez.AoLado)) { IsBackground = true }; aoLado.Start();
+            Fila(Vez.Normal); Fila(Vez.Depois); aoLado.Join(); Fila(Vez.Fim);
         }
         finally { Historico.Fechar(); }
         Relatorio.Gravar(x);
         return x;
+
+        void Fila(Vez v)
+        {
+            foreach (var i in todos.Where(i => i.Vez == v))
+            {
+                if (Parar()) { x.Parado = true; return; }
+                Ctx.Avisar($"{Interlocked.Increment(ref comecei)} de {todos.Count}: {i.Nome}"); i.Nota = ""; i.Fase = Fase.Fazendo; Publicar(i);
+                if (v != Vez.AoLado) Historico.Item = i.Id;
+                var tempo = Stopwatch.StartNew(); var fase = Fazer(i); i.MsAplicar = tempo.ElapsedMilliseconds;
+                lock (x)
+                {
+                    if (fase == Fase.Feito) x.Feitos++; else if (fase == Fase.Falhou) x.Falhas++; else x.Pulados++;
+                    if (fase == Fase.Feito && i.Reinicia) { x.Reiniciar = true; i.Nota = (i.Nota + " Vale depois de reiniciar.").Trim(); }
+                }
+                i.Fase = fase; Publicar(i); Andar(Interlocked.Increment(ref acabei), todos.Count);
+            }
+        }
+    }
+    static Fase Fazer(Item i)
+    {
+        var fase = Fase.Feito; bool tela = i.Id.StartsWith("hz:");
+        if (tela && ConfirmarTela == null) { i.Nota = "Precisa de alguém olhando a tela. Faça pela janela do app."; return Fase.Pulado; }
+        try
+        {
+            i.Aplicar(i);
+            if (tela && !ConfirmarTela()) { Historico.DesfazerAtual(); fase = Fase.Pulado; i.Nota = "Você não confirmou a imagem, então voltei à taxa anterior."; }
+        }
+        catch (Exception e) { fase = Fase.Falhou; i.Nota = e.Message; }
+        Ctx.Coleta = new Coleta(); i.Receber(Verificar(i));
+        // Só digo "feito" se a verificação nova confirmar.
+        if (fase != Fase.Feito || i.Estado is not (Estado.Pendente or Estado.Erro)) return fase;
+        if (i.Categoria == "Limpeza") { i.Nota += " O resto está em uso."; return fase; }
+        i.Nota = "O Windows não aceitou a mudança."; return Fase.Falhou;
     }
 
     // Rede de segurança extra: ponto de restauração do próprio Windows.

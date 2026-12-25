@@ -226,7 +226,7 @@ static class Catalogo
         };
         yield return new()
         {
-            Id = "virtual", Categoria = c, Nivel = faceit || usos.Count > 0 ? Nivel.Opcional : Nivel.Extremo, Reinicia = true, Nome = "Plataforma de máquina virtual",
+            Id = "virtual", Categoria = c, Nivel = faceit || usos.Count > 0 ? Nivel.Opcional : Nivel.Extremo, Vez = Vez.Depois, Reinicia = true, Nome = "Plataforma de máquina virtual",
             Porque = "Mantém o hipervisor ligado embaixo do Windows mesmo sem nenhuma máquina virtual. A própria Microsoft sugere desligar para jogos. WSL, Docker e alguns emuladores de Android precisam dela.",
             Verificar = () => { var r = Imagem.Ligados(RecursosVirtuais); return r.Count == 0 ? Ok("Desligada") : Falta("Ligada: " + r.Juntar(), usos.Count > 0 ? $"Em uso por: {usos.Juntar()}." : ""); },
             Aplicar = _ => { foreach (string r in Imagem.Ligados(RecursosVirtuais)) Mudar.Recurso(r, false); }
@@ -785,7 +785,8 @@ static class Catalogo
     }
 
     // ==================== Reparos (demorados) ====================
-    static bool Recente((DateTime Data, bool Ok, string Texto)? m, int dias) => m?.Data > DateTime.Now.AddDays(-dias);
+    // O que deu errado vale só até o próximo reinício: depois dele, tenta de novo.
+    static bool Recente((DateTime Data, bool Ok, string Texto)? m, int dias) => m is { } x && x.Data > DateTime.Now.AddDays(-dias) && (x.Ok || x.Data > P.LigadoDesde);
     static void Progresso(string t, int p) => Ctx.Avisar($"{t}: {p}%");
 
     static IEnumerable<Item> Reparos()
@@ -796,7 +797,7 @@ static class Catalogo
             Id = "integridade", Categoria = c, Nivel = Nivel.Auto, Demorado = true, Definitivo = true, Nome = "Arquivos do Windows", Porque = "Procura e conserta arquivos corrompidos do sistema (DISM e SFC). É a parte mais demorada.",
             Verificar = () =>
             {
-                var m = Marcas.Ler("integridade"); if (!Recente(m, 30)) return Falta("Não verificados nos últimos 30 dias");
+                var m = Marcas.Ler("integridade"); if (!Recente(m, 30)) return P.Reinicio ? Avisa("O Windows só deixa verificar depois de reiniciar", "Há uma atualização esperando. Reinicie, abra o app de novo e otimize.") : Falta("Não verificados nos últimos 30 dias");
                 return m.Value.Ok ? Ok($"{m.Value.Texto} ({m.Value.Data:dd/MM})") : Avisa(m.Value.Texto, "Reinicie e rode o app de novo. Se continuar, use Configurações > Sistema > Recuperação > Corrigir problemas usando o Windows Update.", "ms-settings:recovery");
             },
             Aplicar = _ =>
@@ -811,7 +812,7 @@ static class Catalogo
         };
         yield return new()
         {
-            Id = "chkdsk", Categoria = c, Nivel = Nivel.Auto, Demorado = true, Definitivo = true, Nome = "Sistema de arquivos do disco", Porque = $"Procura erros no disco {u} sem precisar reiniciar.",
+            Id = "chkdsk", Categoria = c, Nivel = Nivel.Auto, Vez = Vez.AoLado, Demorado = true, Definitivo = true, Nome = "Sistema de arquivos do disco", Porque = $"Procura erros no disco {u} sem precisar reiniciar.",
             Verificar = () =>
             {
                 var m = Marcas.Ler("chkdsk"); if (!Recente(m, 30)) return Falta("Não verificado nos últimos 30 dias");
@@ -819,7 +820,6 @@ static class Catalogo
             },
             Aplicar = _ =>
             {
-                Ctx.Avisar($"Verificando o disco {u}...");
                 using var v = Wmi.Ler(Wmi.Discos, $"SELECT * FROM MSFT_Volume WHERE DriveLetter='{Ctx.Unidade}'").Single();
                 var r = v.Chamar("Repair", ("Scan", true)); Marcas.Gravar("chkdsk", r.Num("Output") == 0, "Código " + r.Num("Output"));   // 0 = nenhum erro encontrado
             }
@@ -832,7 +832,7 @@ static class Catalogo
         };
         yield return new()
         {
-            Id = "retrim", Categoria = c, Nivel = Nivel.Auto, Definitivo = true, Nome = "TRIM agora nos SSDs", Porque = "Depois da limpeza, avisa o SSD do que ficou livre para ele voltar a gravar rápido.",
+            Id = "retrim", Categoria = c, Nivel = Nivel.Auto, Vez = Vez.Fim, Definitivo = true, Nome = "TRIM agora nos SSDs", Porque = "Depois da limpeza, avisa o SSD do que ficou livre para ele voltar a gravar rápido.",
             Verificar = () => { var m = Marcas.Ler("retrim"); return Recente(m, 7) ? Ok($"Feito em {m.Value.Data:dd/MM}") : Ssds().Any() ? Falta("Não feito nos últimos 7 dias") : Na("Nenhum SSD identificado"); },
             Aplicar = _ =>
             {
@@ -984,7 +984,7 @@ static class Catalogo
         };
         yield return new()
         {
-            Id = "antivirus", Categoria = c, Nivel = Nivel.Auto, Definitivo = true, Nome = "Antivírus ligado e atualizado", Porque = "Vírus e mineradores são causa comum de PC lento. Dois antivírus juntos também.",
+            Id = "antivirus", Categoria = c, Nivel = Nivel.Auto, Vez = Vez.AoLado, Definitivo = true, Nome = "Antivírus ligado e atualizado", Porque = "Vírus e mineradores são causa comum de PC lento. Dois antivírus juntos também.",
             Verificar = () =>
             {
                 var outros = Central("AntiVirusProduct").Where(n => !n.Tem("Defender")).ToList(); var d = C.DefenderEstado; bool vigia = d?["RealTimeProtectionEnabled"] is true;
@@ -995,7 +995,6 @@ static class Catalogo
             },
             Aplicar = _ =>
             {
-                Ctx.Avisar("Atualizando as definições do antivírus...");
                 // O Defender recusa o pedido enquanto já está se atualizando sozinho: espera e confere.
                 for (var fim = Stopwatch.StartNew(); ; Thread.Sleep(15000))
                 {
