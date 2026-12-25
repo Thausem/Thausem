@@ -20,8 +20,9 @@ static class Turbo
     // Pausados durante o jogo e religados depois. Nada de som, rede, segurança ou anticheat.
     static readonly string[] Pausaveis = { "WSearch", "DoSvc", "BITS", "wuauserv", "DiagTrack" };
     // Saem do caminho do jogo, sem fechar. Discord, OBS, Spotify, som e periféricos ficam de fora de propósito.
+    // O indexador da busca também: ele fecha com o serviço, e devagar demoraria a terminar.
     static readonly HashSet<string> Fundo = new(("chrome,msedge,msedgewebview2,firefox,opera,opera_gx,brave,vivaldi,steamwebhelper,EpicGamesLauncher,EpicWebHelper,EADesktop,EACefSubProcess,UbisoftConnect,UplayWebCore,upc,Battle.net,GalaxyClient,GalaxyClient Helper,"
-        + "RiotClientUx,RiotClientUxRender,Riot Client,LeagueClientUx,LeagueClientUxRender,OneDrive,Dropbox,GoogleDriveFS,ms-teams,Teams,WhatsApp,WhatsApp.Root,Telegram,Slack,SearchIndexer,SearchHost,SearchProtocolHost,SearchFilterHost,Widgets,WidgetService,"
+        + "RiotClientUx,RiotClientUxRender,Riot Client,LeagueClientUx,LeagueClientUxRender,OneDrive,Dropbox,GoogleDriveFS,ms-teams,Teams,WhatsApp,WhatsApp.Root,Telegram,Slack,SearchHost,Widgets,WidgetService,"
         + "PhoneExperienceHost,CompatTelRunner,OfficeClickToRun,Creative Cloud,CCXProcess,CCLibrary,AdobeIPCBroker,wallpaper32,wallpaper64,qbittorrent,uTorrent,GoogleUpdate,MicrosoftEdgeUpdate,AcroCEF,NahimicService,NahimicSvc32,NahimicSvc64").Split(','), StringComparer.OrdinalIgnoreCase);
     // Estes abrem jogos, e prioridade baixa passa para quem eles abrirem. Recebem só o que não passa.
     static readonly HashSet<string> AbremJogos = new("EpicGamesLauncher,EADesktop,UbisoftConnect,upc,Battle.net,GalaxyClient".Split(','), StringComparer.OrdinalIgnoreCase);

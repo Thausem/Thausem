@@ -76,7 +76,7 @@ Confirmar 'não toca no processo do jogo' ([U]::Ler($jogo.Id) -eq $normal)
 Confirmar 'aba pesada fora do caminho' ([U]::Ler($aba) -match '^BelowNormal\|1\|2\|1\|[1-9]')
 Confirmar 'processo principal do navegador fica com a prioridade que passaria adiante' ([U]::Ler($nav.Id) -match '^Normal\|2\|5\|1\|[1-9]')
 Confirmar "relógio de 0,5 ms ($([U]::Relogio()))" ([U]::Relogio() -le 0.55); Confirmar 'plano de força total' ((Plano) -eq $thausem)
-if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Stopped' } 20) }
+if ($busca -eq 'Running') { $vistos = New-Object Collections.ArrayList; $relogio = [Diagnostics.Stopwatch]::StartNew(); $parou = Esperar { $e = "$((Get-Service WSearch).Status)"; if ($vistos[-1] -ne $e) { [void]$vistos.Add($e) }; $e -eq 'Stopped' } 20; Confirmar "busca pausada ($($vistos -join ' > ') em $([math]::Round($relogio.Elapsed.TotalSeconds, 1)) s)" $parou }
 $com = @(Ritmos); foreach ($n in 0..2) { Write-Host ("RESULTADO com {0} tarefas pesadas no jogo: sem Turbo {1:N0}/s, com Turbo {2:N0}/s = {3:P0} do que era" -f ($nucleos, ($nucleos / 2), 1)[$n], $sem[$n], $com[$n], ($com[$n] / $sem[$n])) }
 Confirmar 'o jogo rende pelo menos 20% mais com o processador disputado' ($com[0] -ge 1.2 * $sem[0])
 
