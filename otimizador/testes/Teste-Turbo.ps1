@@ -10,23 +10,21 @@ class P {
   static void T(object o) { while (true) { if ((int)o >= ativos) { Thread.Sleep(20); continue; } double x = 1; for (int i = 1; i < 20000; i++) x += Math.Sqrt(i) / x; z = x; Interlocked.Increment(ref n); } }
   static void Abrir(string exe, string args) { var i = new ProcessStartInfo(exe, args); i.UseShellExecute = false; Process.Start(i); }
   [STAThread] static void Main(string[] a) {
-    if (a[0] == "principal") {   // como num navegador: um processo principal abre os outros, e também programas de fora
-      Abrir(Application.ExecutablePath, a[1]);
-      while (true) { Thread.Sleep(200); if (!File.Exists(a[2])) continue; Thread.Sleep(200); string[] l = File.ReadAllLines(a[2]); File.Delete(a[2]); foreach (string x in l) Abrir(x, "0"); }
-    }
-    int q = ativos = int.Parse(a[0]); for (int i = 0; i < q; i++) { var t = new Thread(T); t.IsBackground = true; t.Start(i); }
-    if (a.Length < 2) { Thread.Sleep(Timeout.Infinite); return; }
+    // Como num navegador: um processo principal abre os outros, que fazem o trabalho pesado. Os dois também abrem programas de fora, quando o teste pede.
+    if (a[0] == "principal") Abrir(Application.ExecutablePath, "aba " + a[1] + " " + a[2] + ".aba");
+    else { ativos = int.Parse(a[1]); for (int i = 0; i < ativos; i++) { var t = new Thread(T); t.IsBackground = true; t.Start(i); } }
+    while (a[0] != "jogo") { Thread.Sleep(200); if (!File.Exists(a[2])) continue; Thread.Sleep(200); string[] l = File.ReadAllLines(a[2]); File.Delete(a[2]); foreach (string x in l) Abrir(x, "aba 0 nada"); }
     var f = new Form(); f.Text = "Jogo de teste"; f.TopMost = true; f.WindowState = FormWindowState.Maximized;
     var r = new System.Windows.Forms.Timer(); r.Interval = 250;
     r.Tick += delegate {
-      try { File.WriteAllText(a[1], Interlocked.Read(ref n).ToString()); if (File.Exists(a[1] + ".ativos")) ativos = int.Parse(File.ReadAllText(a[1] + ".ativos")); } catch (IOException) { }
+      try { File.WriteAllText(a[2], Interlocked.Read(ref n).ToString()); if (File.Exists(a[2] + ".ativos")) ativos = int.Parse(File.ReadAllText(a[2] + ".ativos")); } catch (IOException) { }
       keybd_event(0x12, 0, 0, IntPtr.Zero); keybd_event(0x12, 0, 2, IntPtr.Zero); SetForegroundWindow(f.Handle);
     };
     r.Start(); Application.Run(f);
   }
 }
 '@
-Copy-Item "$pj\jogo.exe" "$pc\chrome.exe"; Copy-Item "$pj\jogo.exe" "$po\outro.exe"
+Copy-Item "$pj\jogo.exe" "$pc\chrome.exe"; 'pelo-principal', 'pela-aba' | ForEach-Object { Copy-Item "$pj\jogo.exe" "$po\$_.exe" }
 Add-Type -TypeDefinition @'
 using System; using System.Diagnostics; using System.Runtime.InteropServices;
 public static class U {
@@ -54,7 +52,7 @@ function Ritmos { foreach ($a in $nucleos, ($nucleos / 2), 1) { [IO.File]::Write
 
 & sc.exe config WSearch start= demand | Out-Null; Start-Service WSearch -ErrorAction SilentlyContinue
 $busca = "$((Get-Service WSearch -ErrorAction SilentlyContinue).Status)"; $plano = Plano; Write-Host "Busca do Windows: $busca. $nucleos processadores"
-$nav = Start-Process "$pc\chrome.exe" -ArgumentList 'principal', ($nucleos * 2), $sinal -PassThru; $jogo = Start-Process "$pj\jogo.exe" -ArgumentList $nucleos, $conta -PassThru
+$nav = Start-Process "$pc\chrome.exe" -ArgumentList 'principal', ($nucleos * 2), $sinal -PassThru; $jogo = Start-Process "$pj\jogo.exe" -ArgumentList 'jogo', $nucleos, $conta -PassThru
 Confirmar 'jogo e navegador de teste abriram' (Esperar { (Test-Path $conta) -and @(Abas).Count } 20); $aba = @(Abas)[0]
 foreach ($p in $nav.Id, $aba, $jogo.Id) { [U]::Normal($p) }   # no CI tudo nasce em prioridade baixa, inclusive de disco
 $sem = @(Ritmos)
@@ -77,8 +75,10 @@ $com = @(Ritmos); foreach ($n in 0..2) { Write-Host ("RESULTADO com {0} tarefas 
 Confirmar 'o jogo rende pelo menos 20% mais com o processador disputado' ($com[0] -ge 1.2 * $sem[0])
 
 # ---------- O que abre no meio do jogo ----------
-[IO.File]::WriteAllLines($sinal, [string[]]("$pc\chrome.exe", "$po\outro.exe")); Confirmar 'aba nova sai do caminho sozinha' (Esperar { @(Abas).Count -eq 2 -and [U]::Ler(@(Abas)[1]) -match '^BelowNormal\|1\|2\|1\|[1-9]' } 25)
-$outro = (Get-CimInstance Win32_Process -Filter "Name='outro.exe'").ProcessId; Write-Host "    aberto pelo navegador: $([U]::Ler($outro))"; Confirmar 'jogo aberto por um navegador ou launcher não nasce rebaixado' ([U]::Ler($outro) -eq $normal)
+[IO.File]::WriteAllText("$sinal.aba", "$po\pela-aba.exe"); [IO.File]::WriteAllLines($sinal, [string[]]("$pc\chrome.exe", "$po\pelo-principal.exe")); Confirmar 'aba nova sai do caminho sozinha' (Esperar { @(Abas).Count -eq 2 -and [U]::Ler(@(Abas)[1]) -match '^BelowNormal\|1\|2\|1\|[1-9]' } 25)
+[void](Esperar { @(Get-Process pelo-principal, pela-aba -ErrorAction SilentlyContinue).Count -eq 2 } 20)
+$outros = @('pelo-principal', 'pela-aba' | ForEach-Object { (Get-Process $_).Id }); Write-Host "    abertos pelo processo principal e pela aba: $([U]::Ler($outros[0])), $([U]::Ler($outros[1]))"
+Confirmar 'jogo aberto por um navegador ou launcher não nasce rebaixado' ([U]::Ler($outros[0]) -eq $normal); Confirmar 'quem nasceu de um programa rebaixado volta ao normal' (Esperar { [U]::Ler($outros[1]) -eq $normal } 15)
 $h = @(Processos-Turbo); Confirmar 'um só processo do Turbo' ($h.Count -eq 1)
 $p = Get-Process -Id $h[0].ProcessId; $c0 = $p.CPU; Start-Sleep 15; $p.Refresh()
 $privada = (Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$($p.Id)").WorkingSetPrivate
@@ -99,6 +99,6 @@ Confirmar 'próxima abertura restaura' ((App '-Turbo desligar').Codigo -eq 0 -an
 # ---------- Manual e desinstalação ----------
 Confirmar 'volta ao manual' ((App '-Turbo manual').Codigo -eq 0 -and -not (Get-ScheduledTask 'Thausem Turbo' -ErrorAction SilentlyContinue))
 [void](App '-Turbo ligar'); [void](App '-Turbo desligar'); Confirmar 'sem automático, o processo sai sozinho' (Esperar { -not @(Processos-Turbo).Count } 20)
-Stop-Process -Id (@($nav.Id, $outro) + @(Abas)) -Force
+Stop-Process -Id (@($nav.Id) + $outros + @(Abas)) -Force
 if (Test-Path "$dados\turbo-erro.txt") { Confirmar "sem erro anotado: $([IO.File]::ReadAllText("$dados\turbo-erro.txt"))" $false }
 Write-Host "Falhas: $falhas"; exit [int]($falhas -gt 0)

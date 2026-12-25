@@ -155,7 +155,7 @@ static class Turbo
         }
         return todos;
     }
-    // Quem nasce de um programa rebaixado nasce rebaixado também: volta ao normal.
+    // Quem nasce de um programa rebaixado herda as três prioridades dele (o modo econômico e os núcleos, não): volta ao normal.
     static void DevolverHerdeiros(List<Processo> todos)
     {
         long desde = _desde.ToUniversalTime().ToFileTimeUtc();
@@ -163,7 +163,9 @@ static class Turbo
         {
             if (p.Nasceu < desde || _mexidos.ContainsKey(p.Pid) || !_mexidos.TryGetValue(p.Pai, out var pai) || pai.Baixo == 0 || p.Nasceu < pai.Nasceu) continue;
             IntPtr h = OpenProcess(Consultar | Ajustar, false, p.Pid); if (h == IntPtr.Zero) continue;
-            if (GetPriorityClass(h) == AbaixoDoNormal) Prioridades(h, pai.Prioridade, pai.Disco, pai.Memoria);
+            uint processador = GetPriorityClass(h), disco = 2, memoria = 5; GetProcessInformation(h, PrioridadeMemoria, ref memoria, 4); NtQueryInformationProcess(h, PrioridadeDisco, ref disco, 4, IntPtr.Zero);
+            bool herdou = disco == 1 && memoria == 2;   // o programa pode ter pedido a própria prioridade de processador e herdado só estas
+            if (processador == AbaixoDoNormal || herdou) Prioridades(h, processador == AbaixoDoNormal ? pai.Prioridade : processador, herdou ? pai.Disco : disco, herdou ? pai.Memoria : memoria);
             CloseHandle(h);
         }
     }

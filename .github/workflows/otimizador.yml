@@ -49,10 +49,6 @@ jobs:
           git fetch -q --depth 1 https://github.com/$env:GITHUB_REPOSITORY 86d03c5ca16e772689cb8f2019098c9d2f9b8b40
           git checkout -q FETCH_HEAD; cd $env:GITHUB_WORKSPACE
           powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Heranca.ps1 -Antigo $env:RUNNER_TEMP\antigo
-      - name: Experimento de herança
-        if: matrix.teste == 'Turbo' && always()
-        timeout-minutes: 3
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Experimento-Heranca-Processo.ps1
       - name: Reparos demorados pelo terminal
         if: matrix.teste == 'Reparos'
         run: |
