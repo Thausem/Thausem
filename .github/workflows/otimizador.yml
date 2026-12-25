@@ -1,0 +1,45 @@
+name: Otimizador
+
+on:
+  push:
+    paths: ["otimizador/**", ".github/workflows/otimizador.yml"]
+  pull_request:
+    paths: ["otimizador/**", ".github/workflows/otimizador.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: ${{ matrix.teste }} (${{ matrix.so }})
+    strategy:
+      fail-fast: false
+      matrix:
+        so: [windows-11-arm, windows-2025]   # Windows 11 de verdade (ARM) e a mesma base em x64
+        teste: [motor, janela, reparos]
+        exclude:
+          - { so: windows-2025, teste: reparos }
+    runs-on: ${{ matrix.so }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: powershell   # o 5.1, que vem em todo Windows 11
+    steps:
+      - uses: actions/checkout@v5
+      - name: Motor (estraga, otimiza, confere, desfaz)
+        if: matrix.teste == 'motor'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Motor.ps1
+      - name: Janela (abre pelo .bat e clica)
+        if: matrix.teste == 'janela'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\testes\Teste-Janela.ps1
+      - name: Reparos demorados pelo terminal
+        if: matrix.teste == 'reparos'
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File otimizador\app\Otimizador.ps1 -Automatico
+          Get-Content C:\ProgramData\ThausemOtimizador\marcas.json
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.teste == 'janela'
+        with:
+          name: fotos-${{ matrix.so }}
+          path: ${{ runner.temp }}\fotos

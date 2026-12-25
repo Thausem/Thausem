@@ -1,0 +1,204 @@
+﻿# Janela do app. O trabalho pesado roda em outro runspace; a conversa é por uma fila.
+
+function Show-Janela {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+    $script:J = [Windows.Markup.XamlReader]::Parse([IO.File]::ReadAllText("$PSScriptRoot\janela.xaml"))
+    $script:C = @{}
+    foreach ($n in 'Titulo', 'Resumo', 'Parar', 'Otimizar', 'Reiniciar', 'Barra', 'Andamento', 'Rolagem', 'Grupos', 'Relatorio', 'Analisar', 'Desfazer') { $script:C[$n] = $script:J.FindName($n) }
+
+    # ---------- Grupos, na ordem do que importa ----------
+    $script:Listas = @{}; $script:Expansores = @{}
+    $script:NomesGrupo = [ordered]@{
+        fazendo = 'Fazendo agora'; falhou = 'Não deu certo'; feito = 'Feito agora'; corrigir = 'Para corrigir'; voce = 'Depende de você'
+        opcional = 'Opcional: leia antes de marcar'; certo = 'Já está certo'; na = 'Não se aplica a este PC'
+    }
+    foreach ($g in $script:NomesGrupo.Keys) {
+        $lista = New-Object 'Collections.ObjectModel.ObservableCollection[Otimizador.Linha]'
+        $ic = New-Object Windows.Controls.ItemsControl; $ic.ItemsSource = $lista; $ic.ItemTemplate = $script:J.FindResource('Linha'); $ic.Focusable = $false
+        $ex = New-Object Windows.Controls.Expander; $ex.Content = $ic; $ex.IsExpanded = $g -notin 'certo', 'na'
+        $ex.Foreground = $script:J.Foreground; $ex.FontSize = 14; $ex.Margin = '0,10,0,6'; $ex.Visibility = 'Collapsed'
+        $t = New-Object Windows.Controls.TextBlock; $t.FontSize = 17; $t.FontWeight = 'SemiBold'; $t.Margin = '6,4,0,8'; $ex.Header = $t
+        [void]$script:C.Grupos.Children.Add($ex); $script:Listas[$g] = $lista; $script:Expansores[$g] = $ex
+    }
+    $script:Linhas = @{}
+
+    # ---------- Processo de trabalho ----------
+    $script:Ponte = [hashtable]::Synchronized(@{ Fila = (New-Object 'Collections.Concurrent.ConcurrentQueue[object]'); Parar = $false; Tela = $null; Pasta = $PSScriptRoot })
+    $script:Rs = [Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+    $script:Rs.ApartmentState = 'STA'; $script:Rs.ThreadOptions = 'ReuseThread'; $script:Rs.Open()
+    $script:Rs.SessionStateProxy.SetVariable('Ponte', $script:Ponte)
+    $script:Tarefa = $null; $script:Fechando = $false; $script:Etapa = ''
+
+    $script:C.Otimizar.Add_Click({
+            $ids = @($script:Linhas.Values | Where-Object { $_.PodeMarcar -and $_.Marcado } | ForEach-Object Id)
+            if ($ids.Count) { Start-Trabalho 'otimizar' $ids }
+        })
+    $script:C.Analisar.Add_Click({ Start-Trabalho 'analisar' })
+    $script:C.Parar.Add_Click({ $script:Ponte.Parar = $true; $script:C.Parar.IsEnabled = $false; $script:C.Parar.Content = 'Terminando esta etapa...' })
+    $script:C.Desfazer.Add_Click({
+            $s = @(Get-Sessoes -ParaDesfazer)
+            if (-not $s.Count) { return }
+            $q = "Voltar as $($s[0].Restam) configurações mudadas em $(($s[0].Dados.id -split '_')[0]) ao que eram antes?`n`nLimpezas e reparos não têm volta."
+            if ([Windows.MessageBox]::Show($script:J, $q, 'Desfazer', 'YesNo', 'Question') -eq 'Yes') { Start-Trabalho 'desfazer' }
+        })
+    $script:C.Relatorio.Add_Click({ Start-Process explorer.exe "`"$($script:PastaDados)\relatorios\ultimo.html`"" })
+    $script:C.Reiniciar.Add_Click({
+            if ([Windows.MessageBox]::Show($script:J, 'Salve o que está aberto. Reiniciar o PC agora?', 'Reiniciar', 'YesNo', 'Question') -eq 'Yes') { & shutdown.exe /r /t 5 }
+        })
+    # Um só tratador para os botões "Abrir" das linhas. O link vem do nosso catálogo.
+    $script:C.Grupos.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler] {
+            param($o, $e)
+            $l = $e.OriginalSource.Tag
+            if ($e.OriginalSource -is [Windows.Controls.Button] -and $l -match '^(https|ms-settings|windowsdefender):') { Start-Process explorer.exe "`"$l`"" }
+            elseif ($e.OriginalSource -is [Windows.Controls.CheckBox]) { Update-Botao }
+        })
+    $script:J.Add_Closing({
+            param($o, $e)
+            if ($script:Tarefa -and $script:Etapa -ne 'analisar') {
+                $e.Cancel = $true
+                if ([Windows.MessageBox]::Show($script:J, 'Ainda estou trabalhando. Parar assim que esta etapa terminar e fechar?', 'Fechar', 'YesNo', 'Question') -eq 'Yes') { $script:Ponte.Parar = $true; $script:Fechando = $true }
+            }
+        })
+
+    $script:Relogio = New-Object Windows.Threading.DispatcherTimer
+    $script:Relogio.Interval = [TimeSpan]::FromMilliseconds(100)
+    $script:Relogio.Add_Tick({ try { Read-Fila } catch { $script:Relogio.Stop(); Show-Erro "$($_.Exception.Message)`n$($_.InvocationInfo.PositionMessage)"; $script:Tarefa = $null; $script:J.Close() } })
+    $script:J.Add_Loaded({ $script:Relogio.Start(); Start-Trabalho 'analisar' })
+    [void]$script:J.ShowDialog()
+    $script:Relogio.Stop()
+    if (-not $script:Tarefa) { $script:Rs.Dispose() }
+}
+
+function Start-Trabalho([string]$Etapa, [string[]]$Ids = @()) {
+    if ($script:Tarefa) { return }
+    $script:Etapa = $Etapa; $script:Ponte.Parar = $false
+    if ($Etapa -ne 'otimizar') { foreach ($l in $script:Listas.Values) { $l.Clear() }; $script:Linhas.Clear(); Update-Grupos }
+    foreach ($b in 'Otimizar', 'Analisar', 'Desfazer', 'Relatorio') { $script:C[$b].IsEnabled = $false }
+    $script:C.Reiniciar.Visibility = 'Collapsed'; $script:C.Otimizar.Visibility = 'Visible'; $script:C.Barra.IsIndeterminate = $true
+    $script:C.Titulo.Text = @{ analisar = 'Analisando o seu PC'; otimizar = 'Otimizando o seu PC'; desfazer = 'Desfazendo' }[$Etapa]
+    if ($Etapa -eq 'otimizar') {
+        $script:C.Otimizar.Visibility = 'Collapsed'; $script:C.Parar.Visibility = 'Visible'; $script:C.Parar.IsEnabled = $true; $script:C.Parar.Content = 'Parar'
+        foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $false }
+    }
+    $ps = [PowerShell]::Create(); $ps.Runspace = $script:Rs
+    [void]$ps.AddScript({
+            param($Etapa, $Ids)
+            $env_ = { param($t, $v) $Ponte.Fila.Enqueue([pscustomobject]@{ Tipo = $t; Valor = $v }) }
+            try {
+                if (-not (Get-Command Invoke-Analise -ErrorAction SilentlyContinue)) { . "$($Ponte.Pasta)\carregar.ps1" }
+                $script:Avisar = { param($t) $Ponte.Fila.Enqueue([pscustomobject]@{ Tipo = 'texto'; Valor = $t }) }
+                $script:Publicar = { param($r) $Ponte.Fila.Enqueue([pscustomobject]@{ Tipo = 'item'; Valor = $r.PSObject.Copy() }) }
+                $script:Parar = { $Ponte.Parar }
+                # Sem resposta em 20 s, volta sozinho: a tela pode ter ficado preta.
+                $script:ConfirmarTela = {
+                    $Ponte.Tela = $null; $Ponte.Fila.Enqueue([pscustomobject]@{ Tipo = 'tela'; Valor = $null })
+                    $fim = (Get-Date).AddSeconds(20)
+                    while ($null -eq $Ponte.Tela -and (Get-Date) -lt $fim) { Start-Sleep -Milliseconds 100 }
+                    $ok = $Ponte.Tela -eq $true
+                    $Ponte.Fila.Enqueue([pscustomobject]@{ Tipo = 'telafim'; Valor = $null }); $ok
+                }
+                $saida = $null
+                if ($Etapa -eq 'desfazer') {
+                    $script:Sid = Get-UsuarioDaTela
+                    $saida = Undo-Sessao @(Get-Sessoes -ParaDesfazer)[0]
+                }
+                if ($Etapa -eq 'otimizar') { $saida = Invoke-Otimizacao $Ids } else { Invoke-Analise }
+                & $env_ 'fim' ([pscustomobject]@{ Saida = $saida; Windows = $script:PC.Windows; Pc = (Get-ResumoPC) })
+            } catch { & $env_ 'erro' "$($_.Exception.Message)`n`n$($_.InvocationInfo.PositionMessage)" }
+        }).AddArgument($Etapa).AddArgument($Ids)
+    $script:Tarefa = @{ PS = $ps; Espera = $ps.BeginInvoke() }
+}
+
+function Read-Fila {
+    $m = $null; $mexeu = $false
+    while ($script:Ponte.Fila.TryDequeue([ref]$m)) {
+        switch ($m.Tipo) {
+            'texto' { $script:C.Andamento.Text = $m.Valor }
+            'item' { Set-Linha $m.Valor; $mexeu = $true }
+            'tela' { Show-PerguntaTela }
+            'telafim' { if ($script:Pergunta) { $script:Pergunta.Close(); $script:Pergunta = $null } }
+            'fim' { Stop-Trabalho; Show-Fim $m.Valor }
+            'erro' {
+                Stop-Trabalho; $script:C.Titulo.Text = 'Algo deu errado'; $script:C.Andamento.Text = 'O que já foi feito está no histórico e pode ser desfeito.'
+                $script:C.Analisar.IsEnabled = $true; $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
+                Show-Erro $m.Valor
+            }
+        }
+    }
+    if ($mexeu) { Update-Grupos }
+}
+
+function Stop-Trabalho {
+    if ($script:Tarefa) { try { [void]$script:Tarefa.PS.EndInvoke($script:Tarefa.Espera) } finally { $script:Tarefa.PS.Dispose(); $script:Tarefa = $null } }
+    $script:C.Barra.IsIndeterminate = $false; $script:C.Barra.Value = 0; $script:C.Parar.Visibility = 'Collapsed'
+    if ($script:Fechando) { $script:J.Close() }
+}
+
+function Set-Linha($r) {
+    $grupo = if ($r.Fase -eq 'fazendo') { 'fazendo' } elseif ($r.Fase -eq 'feito') { 'feito' } elseif ($r.Fase -in 'falhou', 'pulado') { 'falhou' }
+    else { switch ($r.Estado) { 'pendente' { if ($r.Nivel -eq 'auto') { 'corrigir' } else { 'opcional' } } 'aviso' { 'voce' } 'ok' { 'certo' } 'erro' { 'voce' } default { 'na' } } }
+    $l = $script:Linhas[$r.Id]
+    if ($l) { [void]$script:Listas[$l.Grupo].Remove($l) }
+    else { $l = New-Object Otimizador.Linha; $l.Id = $r.Id; $l.Nome = $r.Nome; $l.Categoria = $r.Categoria; $l.Porque = $r.Porque; $l.Marcado = ($grupo -eq 'corrigir'); $script:Linhas[$r.Id] = $l }
+    $l.Link = $r.Link; $l.Grupo = $grupo
+    $l.Detalhe = (@($r.Atual, $r.Nota) | Where-Object { $_ }) -join '. ' -replace '\.\. ', '. '
+    $l.Dica = $r.Dica
+    $l.PodeMarcar = $grupo -in 'corrigir', 'opcional' -and $script:Etapa -ne 'otimizar'
+    $estilo = @{ fazendo = @('Fazendo...', '#7FB2FF'); feito = @('Feito', '#5FD39A'); falhou = @('Não feito', '#FF8E8E'); corrigir = @('Corrigir', '#7FB2FF')
+        voce = @('Atenção', '#F2C46D'); opcional = @('Opcional', '#A3ABBD'); certo = @('Certo', '#5FD39A'); na = @('', '#A3ABBD') }[$grupo]
+    $l.Situacao = $estilo[0]; $l.Cor = $estilo[1]
+    if ($r.Estado -eq 'erro') { $l.Situacao = 'Não verifiquei' }
+    if ($grupo -eq 'corrigir' -and $r.Demorado) { $l.Situacao = 'Corrigir (demora)' }
+    $script:Listas[$grupo].Add($l)
+}
+
+function Update-Grupos {
+    foreach ($g in $script:NomesGrupo.Keys) {
+        $n = $script:Listas[$g].Count
+        $script:Expansores[$g].Visibility = if ($n) { 'Visible' } else { 'Collapsed' }
+        $script:Expansores[$g].Header.Text = if ($g -eq 'fazendo') { $script:NomesGrupo[$g] } else { "$($script:NomesGrupo[$g]) ($n)" }
+    }
+}
+function Update-Botao {
+    $n = @($script:Linhas.Values | Where-Object { $_.PodeMarcar -and $_.Marcado }).Count
+    $script:C.Otimizar.IsEnabled = $n -gt 0 -and -not $script:Tarefa
+    $script:C.Otimizar.Content = if ($n) { "Otimizar tudo ($n)" } else { 'Nada marcado' }
+}
+
+function Show-Fim($v) {
+    $script:C.Resumo.Text = "$($v.Windows)`n$($v.Pc)"
+    foreach ($l in $script:Linhas.Values) { $l.PodeMarcar = $l.Grupo -in 'corrigir', 'opcional' }
+    foreach ($b in 'Analisar', 'Relatorio') { $script:C[$b].IsEnabled = $true }
+    $script:C.Desfazer.IsEnabled = @(Get-Sessoes -ParaDesfazer).Count -gt 0
+    Update-Grupos; Update-Botao
+    $n = $script:Listas.corrigir.Count; $voce = $script:Listas.voce.Count
+    $resto = if ($voce) { "$voce $(if ($voce -eq 1) { 'ponto depende' } else { 'pontos dependem' }) de você; veja a lista." } else { '' }
+    if ($script:Etapa -eq 'otimizar') {
+        $s = $v.Saida
+        $script:C.Titulo.Text = if ($s.Parado) { "Parado: $($s.Feitos) correções feitas" } elseif ($s.Falhas) { "$($s.Feitos) correções feitas, $($s.Falhas) não deram certo" } else { "Pronto: $($s.Feitos) correções feitas" }
+        $script:C.Andamento.Text = "Ponto de restauração: $($s.PontoRestauracao). $(if ($s.Reiniciar) { 'Reinicie para concluir. ' })$resto"
+        if ($s.Feitos) { $script:C.Reiniciar.Visibility = 'Visible'; if (-not $script:C.Otimizar.IsEnabled) { $script:C.Otimizar.Visibility = 'Collapsed' } }
+    } else {
+        $script:C.Titulo.Text = if ($n) { "$n $(if ($n -eq 1) { 'coisa' } else { 'coisas' }) para corrigir" } else { 'Tudo que dá para corrigir sozinho já está certo' }
+        $script:C.Andamento.Text = "$($script:Linhas.Count) pontos verificados. $resto"
+        if ($script:Etapa -eq 'desfazer') {
+            $s = $v.Saida; $script:C.Titulo.Text = "Desfeito: $($s.Desfeitos) configurações voltaram ao que eram"
+            $script:C.Andamento.Text = (@($s.Falhas) + @($s.Mantidos) | Where-Object { $_ }) -join ' | '
+        }
+    }
+    $script:C.Rolagem.ScrollToTop()
+}
+
+function Show-PerguntaTela {
+    $w = New-Object Windows.Window; $w.Title = 'A imagem está boa?'; $w.Topmost = $true; $w.SizeToContent = 'WidthAndHeight'; $w.ResizeMode = 'NoResize'
+    $w.WindowStartupLocation = 'CenterScreen'; $w.Background = $script:J.Background; $w.Foreground = $script:J.Foreground; $w.FontFamily = $script:J.FontFamily; $w.FontSize = 15
+    $p = New-Object Windows.Controls.StackPanel; $p.Margin = 24; $p.MaxWidth = 420
+    $t = New-Object Windows.Controls.TextBlock; $t.TextWrapping = 'Wrap'; $t.Margin = '0,0,0,18'
+    $t.Text = "Aumentei a taxa de atualização do monitor. A imagem está boa?`n`nSem resposta em 20 segundos, volto ao que era."
+    $b = New-Object Windows.Controls.StackPanel; $b.Orientation = 'Horizontal'; $b.HorizontalAlignment = 'Right'
+    foreach ($o in @(@('Voltar', 'Botao', $false), @('Está boa', 'Principal', $true))) {
+        $x = New-Object Windows.Controls.Button; $x.Content = $o[0]; $x.Style = $script:J.FindResource($o[1]); $x.Tag = $o[2]
+        $x.Add_Click({ $script:Ponte.Tela = [bool]$this.Tag }); [void]$b.Children.Add($x)
+    }
+    [void]$p.Children.Add($t); [void]$p.Children.Add($b); $w.Content = $p; $script:Pergunta = $w; $w.Show(); [void]$w.Activate()
+}

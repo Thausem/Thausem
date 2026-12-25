@@ -443,3 +443,7 @@ coordenadas 0–1 de uma tela 16:9, presas à borda (o editor recalcula para
 ultrawide). Se você joga com HUD reduzido ou escala diferente, ajuste ali. Os
 pesos dos sinais, o contexto antes/depois, a câmera lenta, o zoom, as durações
 e o look de cor também ficam nesse arquivo.
+
+## Também neste repositório
+
+[`otimizador/`](otimizador/LEIA-ME.md): app que analisa e otimiza o Windows 11, com botão de desfazer.
