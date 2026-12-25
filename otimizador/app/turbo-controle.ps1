@@ -19,7 +19,7 @@ function Get-EstadoTurbo {
     $e.Ligado = $true
     foreach ($x in $l) {
         $c, $v = $x -split '=', 2
-        switch ($c) { 'nome' { $e.Nome = $v } 'servico' { $e.Servicos++ } 'plano' { $e.Plano = [bool]$v } 'processo' { if (-not $v.EndsWith('|1')) { $e.Processos++ } } }
+        switch ($c) { 'nome' { $e.Nome = $v } 'servico' { $e.Servicos++ } 'plano' { $e.Plano = [bool]$v } 'processo' { $e.Processos++ } }
     }
     $e
 }

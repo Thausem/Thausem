@@ -123,7 +123,8 @@ Confirmar 'mantém o que o usuário mudou depois' ($u.Mantidos.Count -eq 1 -and 
 Confirmar 'nada mais para desfazer' (@(Get-Sessoes -ParaDesfazer).Count -eq 0)
 $depois = Fotografia
 # O BITS alterna sozinho entre 2 e 3 conforme há downloads pendentes; o app só mexe nele se estiver em 4.
-$fora = 'AutoGameModeEnabled=\d*|BITS=[23]'
+# O Windows põe o TrustedInstaller em automático enquanto um componente espera o reinício.
+$fora = 'AutoGameModeEnabled=\d*|BITS=[23]|TrustedInstaller=[23]'
 $x = $antes -replace $fora, ''; $y = $depois -replace $fora, ''
 Confirmar 'tudo voltou exatamente ao que era' ($x -ceq $y)
 if ($x -cne $y) { Write-Host $x; Write-Host '-----'; Write-Host $y }

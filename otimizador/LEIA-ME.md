@@ -19,7 +19,7 @@ Os reparos (DISM, SFC, disco) podem demorar bastante. Para pular, desmarque os i
 Enquanto está ligado:
 
 - o processador trabalha em força total (só na tomada; em Ryzen X3D de dois blocos o plano não muda, porque pioraria);
-- o jogo ganha prioridade, e navegador, launchers, nuvem e parecidos passam para a prioridade baixa e o modo econômico;
+- navegador, launchers, nuvem e parecidos passam para a prioridade baixa e o modo econômico, então o jogo passa na frente. O processo do jogo não é tocado;
 - busca, telemetria e downloads do Windows ficam pausados.
 
 Nada é fechado. Discord, OBS, Spotify, som, periféricos, antivírus e anticheat não são tocados. Quando o jogo fecha, ou você desliga,

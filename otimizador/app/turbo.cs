@@ -44,10 +44,10 @@ namespace Otimizador
         [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr r, out IntPtr g);
         [DllImport("powrprof.dll")] static extern uint PowerSetActiveScheme(IntPtr r, ref Guid g);
 
-        const uint Consultar = 0x1000, Mudar = 0x0200, AbaixoDoNormal = 0x4000, AcimaDoNormal = 0x8000;
+        const uint Consultar = 0x1000, Mudar = 0x0200, AbaixoDoNormal = 0x4000;
 
         // O que foi mudado. Vai para o disco a cada mudança: se faltar luz, dá para restaurar depois.
-        class Item { public int Pid; public long Inicio; public uint Prioridade; public uint Controle, Estado; public bool Jogo; }
+        class Item { public int Pid; public long Inicio; public uint Prioridade; public uint Controle, Estado; }
         static string _arquivo, _plano = "", _nome = ""; static DateTime _desde;
         static readonly List<string> _parados = new List<string>();
         static readonly Dictionary<int, Item> _itens = new Dictionary<int, Item>();
@@ -58,7 +58,7 @@ namespace Otimizador
             var s = new StringBuilder();
             s.AppendLine("nome=" + _nome).AppendLine("desde=" + _desde.ToString("s")).AppendLine("plano=" + _plano);
             foreach (var p in _parados) s.AppendLine("servico=" + p);
-            foreach (var i in _itens.Values) s.AppendLine(String.Format("processo={0}|{1}|{2}|{3}|{4}|{5}", i.Pid, i.Inicio, i.Prioridade, i.Controle, i.Estado, i.Jogo ? 1 : 0));
+            foreach (var i in _itens.Values) s.AppendLine(String.Format("processo={0}|{1}|{2}|{3}|{4}", i.Pid, i.Inicio, i.Prioridade, i.Controle, i.Estado));
             File.WriteAllText(_arquivo + ".tmp", s.ToString(), new UTF8Encoding(false));
             if (File.Exists(_arquivo)) File.Replace(_arquivo + ".tmp", _arquivo, null); else File.Move(_arquivo + ".tmp", _arquivo);
         }
@@ -73,7 +73,7 @@ namespace Otimizador
                 else if (c == "processo")
                 {
                     var p = v.Split('|');
-                    var i = new Item { Pid = int.Parse(p[0]), Inicio = long.Parse(p[1]), Prioridade = uint.Parse(p[2]), Controle = uint.Parse(p[3]), Estado = uint.Parse(p[4]), Jogo = p[5] == "1" };
+                    var i = new Item { Pid = int.Parse(p[0]), Inicio = long.Parse(p[1]), Prioridade = uint.Parse(p[2]), Controle = uint.Parse(p[3]), Estado = uint.Parse(p[4]) };
                     _itens[i.Pid] = i;
                 }
             }
@@ -91,7 +91,8 @@ namespace Otimizador
         static bool InstalandoAtualizacao() { return Process.GetProcessesByName("TiWorker").Length > 0; }
 
         static long Inicio(IntPtr h) { long c, e, k, u; return GetProcessTimes(h, out c, out e, out k, out u) ? c : 0; }
-        static void Ajustar(int pid, bool jogo)
+        // O processo do jogo nunca é tocado: com prioridade alta e todos os núcleos ocupados, ele deixaria som, mouse e rede sem vez.
+        static void Rebaixar(int pid)
         {
             if (_itens.ContainsKey(pid)) return;
             IntPtr h = OpenProcess(Consultar | Mudar, false, pid);
@@ -100,13 +101,13 @@ namespace Otimizador
             {
                 var e = new ESTADO_ENERGIA { Versao = 1 }; uint t = (uint)Marshal.SizeOf(typeof(ESTADO_ENERGIA));
                 GetProcessInformation(h, 4, ref e, t);
-                var i = new Item { Pid = pid, Inicio = Inicio(h), Prioridade = GetPriorityClass(h), Controle = e.Controle, Estado = e.Estado, Jogo = jogo };
+                var i = new Item { Pid = pid, Inicio = Inicio(h), Prioridade = GetPriorityClass(h), Controle = e.Controle, Estado = e.Estado };
                 // Só empurra para baixo quem está no normal: quem já se rebaixou sabe o que faz.
-                if (i.Prioridade == 0 || (i.Prioridade != 0x20 && !(jogo && i.Prioridade == AbaixoDoNormal))) return;
+                if (i.Prioridade != 0x20) return;
                 _itens[pid] = i; Salvar();
-                SetPriorityClass(h, jogo ? AcimaDoNormal : AbaixoDoNormal);
-                // Modo econômico do Windows 11 para o que está no fundo; para o jogo, proibido economizar.
-                var n = new ESTADO_ENERGIA { Versao = 1, Controle = 1, Estado = jogo ? 0u : 1u };
+                SetPriorityClass(h, AbaixoDoNormal);
+                // Modo econômico do Windows 11.
+                var n = new ESTADO_ENERGIA { Versao = 1, Controle = 1, Estado = 1 };
                 SetProcessInformation(h, 4, ref n, t);
             }
             finally { CloseHandle(h); }
@@ -126,7 +127,7 @@ namespace Otimizador
         }
         static void AcalmarFundo(int jogo)
         {
-            foreach (var p in Process.GetProcesses()) using (p) if (p.Id != jogo && Fundo.IsMatch(p.ProcessName)) Ajustar(p.Id, false);
+            foreach (var p in Process.GetProcesses()) using (p) if (p.Id != jogo && Fundo.IsMatch(p.ProcessName)) Rebaixar(p.Id);
         }
 
         static void Ligar(string nome, int jogo)
@@ -150,7 +151,6 @@ namespace Otimizador
                 }
                 catch (Exception) { }   // não existe ou o Windows não deixa
             }
-            if (jogo != 0) Ajustar(jogo, true);
             AcalmarFundo(jogo);
             Salvar();
         }
@@ -245,7 +245,7 @@ namespace Otimizador
                                 if (EhJogo(c))
                                 {
                                     if (!Ligado) acionar(false, Path.GetFileNameWithoutExtension(c), pid);
-                                    else { jogo = pid; jogoInicio = InicioDe(pid); _nome = Path.GetFileNameWithoutExtension(c); Ajustar(pid, true); Salvar(); }
+                                    else { jogo = pid; jogoInicio = InicioDe(pid); _nome = Path.GetFileNameWithoutExtension(c); Salvar(); }
                                 }
                             }
                             if (Ligado && volta % 30 == 0) AcalmarFundo(jogo);   // programas abertos no meio do jogo

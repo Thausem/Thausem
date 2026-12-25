@@ -48,7 +48,7 @@ Add-Type -Namespace Tst -Name U -MemberDefinition '[DllImport("user32.dll")] pub
 $fp = 0; [void][Tst.U]::GetWindowThreadProcessId([Tst.U]::GetForegroundWindow(), [ref]$fp); Write-Host "Janela ativa: $fp $((Get-Process -Id $fp -ErrorAction SilentlyContinue).Path). Jogo: $($jogo.Id) $((Get-Process -Id $jogo.Id).Path)"
 $e = Get-EstadoTurbo; Write-Host "Estado: $($e | ConvertTo-Json -Compress)"
 Confirmar 'reconheceu o jogo' ($e.Nome -eq 'jogo')
-Confirmar 'jogo com prioridade maior' ((Prioridade $jogo) -eq 'AboveNormal')
+Confirmar 'não toca no processo do jogo' ((Prioridade $jogo) -eq 'Normal')
 Confirmar 'navegador com prioridade menor' ((Prioridade $ruido) -eq 'BelowNormal')
 Confirmar 'plano de força total' ([Otimizador.Energia]::PlanoAtivo() -eq $script:PlanoThausem)
 if ($busca -eq 'Running') { Confirmar 'busca pausada' (Esperar { "$((Get-Service WSearch).Status)" -eq 'Stopped' } 20) }
